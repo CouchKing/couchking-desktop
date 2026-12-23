@@ -1914,6 +1914,12 @@ function cwSorted(st) {
 // watching". Empty CW (new profile) falls back to the single trending hero exactly as
 // before. CW entries only carry posters, so meta.background first, poster as fallback art.
 let lastHeroKey = '', _heroItems = [], _heroIdx = 0, _heroT = 0, _heroGen = 0;
+// Dec 23: metahub's "background" is a 1920x1080 JPEG of 0.5-1 MB. Our server hands out the same
+// picture at 1280 wide WebP (40-180 KB). Anything that is not a metahub background passes through.
+function ckBg(u) {
+    const m = /images\.metahub\.space\/background\/[a-z]+\/(tt\d+)\/img/.exec(u || '');
+    return m ? `https://stream.couchking.app/tb/art/bg/${m[1]}.webp` : u;
+}
 const _heroBgCache = new Map();   // id → backdrop url, so flips don't re-fetch meta
 async function hero(st) {
     const h = $('hero');
@@ -1948,7 +1954,7 @@ async function _heroShow(st) {
     let bg = _heroBgCache.get(t.id);
     if (bg === undefined) {
         const meta = (await j(ckMeta(t.type, t.id)))?.meta;
-        bg = meta?.background || t.backdrop || t.poster || '';
+        bg = ckBg(meta?.background) || t.backdrop || t.poster || '';
         _heroBgCache.set(t.id, bg);
     }
     if (gen !== _heroGen) return;   // flipped again / list changed while the meta loaded
@@ -2433,7 +2439,7 @@ async function detail(t) {
     cur = { imdb, type: t.type, meta, t: { ...t, id: imdb } };
     dismissNewEpsBadge(imdb, meta);   // opening the show clears its "+N" badge everywhere
     nav('detail');
-    $('detail-backdrop').style.backgroundImage = meta.background ? `url('${meta.background}')` : '';
+    $('detail-backdrop').style.backgroundImage = meta.background ? `url('${ckBg(meta.background)}')` : '';
     const st = pstate();
     const moviePct = t.type === 'movie' ? pctOf(st, { id: imdb }) : 0;
     const b = $('detail-body');
@@ -2662,7 +2668,7 @@ async function episodePage(t, meta, ep, autoplay = false) {
     const label = `${meta.name} S${ep.season}E${ep.episode}`;
     nav('episode');
     $('episode-backdrop').style.backgroundImage =
-        (meta.background || ep.thumbnail || meta.poster) ? `url('${meta.background || ep.thumbnail || meta.poster}')` : '';
+        (meta.background || ep.thumbnail || meta.poster) ? `url('${ckBg(meta.background) || ep.thumbnail || meta.poster}')` : '';
     $('ep-back').onclick = () => detail(cur.t);
     const body = $('episode-body');
     const st = pstate();
