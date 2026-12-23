@@ -1394,19 +1394,74 @@ setInterval(async () => {
 
 // rail navigation: pages live side by side, rail icon marks the active one
 let page = 'home';
+// SMOOTH BACK (Dec 23, AJ "weird stuff happens when backing out"): every page shares one
+// scroller, and nothing remembered where you were. Each list page now keeps its own scroll
+// position, detail/episode pages always open at the top, and navSeq lets a slow page load
+// notice that you already went somewhere else instead of yanking you back.
+let navSeq = 0, navAt = 0, navDepth = 0, navPopping = false;
+const navScroll = {};
+const NAV_LISTS = ['home', 'search', 'discover', 'library', 'downloads', 'livetv', 'settings'];
 function nav(which) {
+    const sc = $('content'), from = page;
+    if (sc && NAV_LISTS.includes(from) && from !== which) navScroll[from] = sc.scrollTop;
+    navSeq++; navAt = Date.now();
+    // browser / phone Back button: one history entry per page change (web only, not the desktop shell)
+    if (from !== which && !navPopping && !window.ck?.isDesktop && !/[?&]tv=/.test(location.search)) {
+        try { history.pushState({ ckp: which }, ''); navDepth++; } catch {}
+    }
+    const restore = from !== which && sc ? (NAV_LISTS.includes(which) ? (navScroll[which] || 0) : 0) : null;
     page = which;
     document.querySelectorAll('.rail-item.nav').forEach(n => n.classList.toggle('on', n.dataset.nav === which));
     for (const v of ['home', 'search', 'discover', 'library', 'downloads', 'livetv', 'settings', 'detail', 'person', 'episode'])
         $('view-' + v)?.classList.toggle('hidden', v !== which);
     if (which === 'livetv') livetvPage();
-    if (which === 'search') setTimeout(() => $('search').focus(), 50);
+    // focus the box only when arriving from a tab, not when coming Back to results (that
+    // scrolled the list to the top and popped the phone keyboard)
+    if (which === 'search' && !['detail', 'episode', 'person'].includes(from)) setTimeout(() => $('search').focus({ preventScroll: true }), 50);
     if (which === 'discover' && !$('discover-rows').childElementCount) discover();
     if (which === 'library') library();
     if (which === 'downloads') downloadsPage();
     if (which === 'settings') renderSettings();
+    if (restore !== null) { sc.scrollTop = restore; requestAnimationFrame(() => { if (page === which) sc.scrollTop = restore; }); }
 }
+// one step "up", exactly what the on-page ‹ Back buttons do
+function navBack() {
+    if (page === 'episode') { $('ep-back').click(); return true; }
+    if (page === 'detail') { $('back').click(); return true; }
+    if (page === 'person') { $('person-back')?.click(); return true; }
+    if (page !== 'home') { nav('home'); return true; }
+    return false;
+}
+window.addEventListener('popstate', () => {
+    if (navDepth <= 0) return;            // not ours: let the browser leave
+    navDepth--;
+    // Back while the player is open only closes the player: put the entry back so the
+    // page underneath still has its own Back step
+    if (document.querySelector('#web-player .wp-back')) {
+        document.querySelector('#web-player .wp-back').click();
+        try { history.pushState({ ckp: page }, ''); navDepth++; } catch {}
+        return;
+    }
+    navPopping = true;
+    let moved = false;
+    try { moved = navBack(); } finally { navPopping = false; }
+    // already at Home: nothing to step back to, so drop every leftover entry in one go
+    // (on-page Back buttons and tab clicks each add one) instead of a dead Back button
+    if (!moved && navDepth > 0) { const n = navDepth; navDepth = 0; try { history.go(-n); } catch {} }
+});
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+    if (document.querySelector('#web-player')) return;   // the player owns Escape
+    if (page === 'episode' || page === 'detail' || page === 'person') navBack();
+});
+// a second click landing within 350ms of a page change hit whatever slid under the cursor
+// (double-clicking a show opened one of its episodes): swallow it
+document.addEventListener('click', e => {
+    if (Date.now() - navAt < 350 && e.isTrusted && e.target.closest?.('#content') ) { e.stopPropagation(); e.preventDefault(); }
+}, true);
 function show(which) {
+    document.documentElement.classList.remove('has-sess');   // real decision made: stop pre-hiding the sign-in card
     $('view-auth').classList.toggle('hidden', which !== 'auth');
     $('shell').classList.toggle('hidden', which === 'auth');
     if (which !== 'auth') nav('home');
@@ -1583,7 +1638,15 @@ async function cineRow(type, id, genre, pages = 1) {
     return out.slice(0, pages > 2 ? 400 : 60);
 }
 async function idsRow(type, ids) {
+    // ONE request for the whole curated list (Dec 23, same as the TV app): the per-id path
+    // below fired 2-3 metadata calls per title (~200 for the Marvel/X-Men rows) on a cold
+    // Home. /ckmeta/titles answers type+name+poster for every id at once; only ids it does
+    // not know fall through to the per-id lookups.
+    let known = null;
+    try { known = (await j(`${SERVICE}/ckmeta/titles?ids=${ids.join(',')}`))?.t || null; } catch (e) { known = null; }
     const metas = await Promise.all(ids.map(async id => {
+        const k = known && known[id];
+        if (k && k.name) return { id, type: k.type, name: k.name, poster: k.poster };
         // Cinemeta's MOVIE endpoint returns a bogus-but-truthy meta for several MCU *series*
         // ids (WandaVision/Loki/Hawkeye… — WandaVision came back as "Popolvar"), so a plain
         // movie-first lookup showed the wrong name/description/poster. Our /ckmeta series
@@ -2356,10 +2419,14 @@ let cur = null;
 let detailBackTo = 'home';   // where ‹ Back on a detail page returns to (AJ Sep 26: from
                              // search it went Home instead of back to the results)
 async function detail(t) {
+    const mySeq = navSeq;
     const imdb = await resolveImdb(t);
     if (!imdb) return;
-    const meta = await airShift((await j(ckMeta(t.type, imdb)))?.meta);
+    let meta = await airShift((await j(ckMeta(t.type, imdb)))?.meta);
+    // a failed meta used to be a silent dead click: try once more before giving up
+    if (!meta && mySeq === navSeq) { await new Promise(r => setTimeout(r, 700)); meta = await airShift((await j(ckMeta(t.type, imdb)))?.meta); }
     if (!meta) return;
+    if (mySeq !== navSeq) return;   // you already went somewhere else while this loaded
     // remember the list we came FROM (home/search/discover/library) so Back returns there
     // with its results intact — but not detail/episode/person, which aren't return targets
     if (['home', 'search', 'discover', 'library', 'livetv'].includes(page)) detailBackTo = page;
@@ -2463,6 +2530,7 @@ async function whereToWatch(imdb, type) {
     }
     holder.innerHTML = html ? `<div class="wtw-kind" style="margin-top:0">Where to watch</div>` + html : '';
 }
+const seasonPick = {};   // imdb -> season last browsed this session
 function seasons(meta) {
     const eps = (meta.videos || []).filter(v => v.season > 0);
     const ss = [...new Set(eps.map(e => e.season))].sort((a, b) => a - b);
@@ -2514,9 +2582,10 @@ function seasons(meta) {
     };
     // open on the season you're currently in (cwlast — synced from every device)
     const last = (pstate().cwlast || {})[cur.imdb];
-    const startSn = last ? +(last.split(':')[1] || ss[0]) : ss[0];
+    // the season you were just browsing wins (Back from an episode used to reset to Season 1)
+    const startSn = seasonPick[cur.imdb] ?? (last ? +(last.split(':')[1] || ss[0]) : ss[0]);
     sel.value = ss.includes(startSn) ? startSn : ss[0];
-    sel.onchange = () => paint(+sel.value);
+    sel.onchange = () => { seasonPick[cur.imdb] = +sel.value; paint(+sel.value); };
     paint(+sel.value);
     // metahub-404 fallback (Sep 13, Bleach TYBW): paint first, then swap in TMDB stills if
     // metahub has none for this show, and repaint the open season in place
@@ -2587,6 +2656,7 @@ function toggleEpWatched(key) {
 // ---------- episode page (Stremio-style, mirrors the TV app's showEpisodeDetail) ----------
 let epPollToken = 0;
 async function episodePage(t, meta, ep, autoplay = false) {
+    seasonPick[meta.id] = ep.season;
     cur = { imdb: meta.id, type: 'series', meta, t: { ...t, id: meta.id } };
     const sid = `${meta.id}:${ep.season}:${ep.episode}`;
     const label = `${meta.name} S${ep.season}E${ep.episode}`;

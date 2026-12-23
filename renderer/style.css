@@ -707,7 +707,7 @@ select:focus, select:hover { border-color:var(--accent); }
   .lvb-card { min-width: 200px; max-width: 78vw; }
   /* every chip view (Guide / Favorites / Sports / News / catalog / search) drops app-style
      .lvm-row rows straight into #livetv-grid — so it must stack as a plain block, not a grid */
-  #livetv-grid.lv-grid { display: block; }
+  #livetv-grid.lv-grid:not(.ckg2) { display: block; }   /* Dec 23: was collapsing the phone guide to ~2 rows */
   /* the app's guide ROW — logo | name (gold ★ if faved) + now + thin red progress |
      "Next: …" — replaces the desktop timeline grid on phones (tap = tune, long-press = ★) */
   .lvm-list { display: block; padding-bottom: .5rem; }
@@ -851,3 +851,8 @@ select:focus, select:hover { border-color:var(--accent); }
 .ck-chev:hover { background:#a855f7; color:#fff; }
 .ck-chev.show { display:flex; }
 @media (hover: none) { .ck-chev { display:none !important; } }
+
+/* Dec 23: phone Discover pickers were squeezed to blank 35px arrows */
+@media (max-width: 700px) { .pickers { flex-wrap: wrap; } .pickers select { flex: 1 1 45%; min-width: 40%; } }
+/* Dec 23: signed-in members saw the sign-in card flash on every load */
+html.has-sess #view-auth { display: none; }
