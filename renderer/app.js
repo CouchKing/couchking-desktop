@@ -156,7 +156,7 @@ function gate(msg) {
 async function bootstrap() {
     // assigned addon auto-install (same as the store app) + full account state
     const acc = await j(`${SERVICE}/tvapp/access?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}`);
-    S.access = acc && acc.allowed !== undefined ? { expires: acc.expires || '', daysLeft: acc.daysLeft } : null;
+    S.access = acc && acc.allowed !== undefined ? { expires: acc.expires || '', daysLeft: acc.daysLeft, devices: acc.devices || 0 } : null;
     S.state = await acctJ(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}`) || {};
     S.addons = S.state.addons || [];
     if (!S.addons.length && acc?.allowed && acc.addon) S.addons = [{ url: acc.addon, name: 'CouchKing' }];
@@ -193,17 +193,25 @@ async function bootstrap() {
 // LIVE TV exists only when the installed addon's manifest carries a type:'tv' catalog —
 // the shell itself is neutral (AJ Sep 17: "only pops up if you add my addon")
 async function livetvDetect() {
-    let failed = false;
+    // INSTANT TAB (AJ Dec 10 "web takes a second to show the Live TV button"): show it right away
+    // from last-known availability instead of waiting on the manifest fetch every load; the fetch
+    // below re-confirms and corrects. Only overwrite S.liveCat when we actually LEARN something,
+    // so a transient addon hiccup never drops the tab.
+    try { const cached = localStorage.getItem('ckLiveCat'); if (cached && !S.liveCat) S.liveCat = JSON.parse(cached); } catch {}
+    if (S.liveCat) $('rail-livetv')?.classList.remove('hidden');
+    let failed = false, found = null;
     try {
-        S.liveCat = null;
         for (const a of (S.addons || [])) {
             const m = await j(a.url + '/manifest.json');
             if (!m) { failed = true; continue; }   // addon restarting ≠ no Live TV on plan
             const c = (m?.catalogs || []).find(x => x.type === 'tv');
-            if (c) { S.liveCat = { base: a.url, cat: c }; break; }
+            if (c) { found = { base: a.url, cat: c }; break; }
         }
-    } catch { S.liveCat = null; failed = true; }
+    } catch { failed = true; }
+    if (found) S.liveCat = found;            // confirmed available
+    else if (!failed) S.liveCat = null;      // confirmed NOT available (don't drop on transient fail)
     $('rail-livetv')?.classList.toggle('hidden', !S.liveCat);
+    try { localStorage.setItem('ckLiveCat', S.liveCat ? JSON.stringify(S.liveCat) : ''); } catch {}
     // a failed manifest fetch mid-boot must not hide the tab until the next full page
     // reload (AJ hit exactly this during an addon restart) — quietly retry
     if (failed && !S.liveCat) setTimeout(livetvDetect, 30e3);
@@ -994,7 +1002,7 @@ async function lvRenderBanner(el) {
     const want = lvRegion || 'US';
     const keep = (sp, g) => sp.sport === 'Fútbol' ? want === 'UK' : (g.rg || 'US') === want;
     const sports = d.sports.map(sp => ({ ...sp,
-        live: sp.live.filter(g => keep(sp, g)), soon: sp.soon.filter(g => keep(sp, g)) }))
+        live: (sp.live || []).filter(g => keep(sp, g)), soon: (sp.soon || []).filter(g => keep(sp, g)) }))
         .filter(sp => sp.live.length || sp.soon.length);
     if (!sports.length) { el.innerHTML = ''; addCreator(); return; }
     let h = '';
@@ -1155,6 +1163,12 @@ async function livetvPage() {
     // page re-render (chip/region/search-clear): orphan any in-flight guide chunk pump and
     // drop the old view's delegated handlers before new content lands
     _lvRenderGen++;
+    // SCROLL FIX (AJ Dec 8 "cant scroll down on any of the tabs"): the Guide canvas pins the
+    // grid at height:78vh (line ~780) and only cleared it on its error path — so after you'd
+    // opened Guide, every OTHER tab rendered its channels into a frozen 78vh box and the page
+    // couldn't scroll past it. Clear the height on every render; lvRenderGuide2 re-sets it when
+    // the canvas actually mounts.
+    grid.style.height = '';
     grid.onclick = grid.oncontextmenu = grid.ontouchstart = grid.ontouchmove = grid.ontouchend = grid.ontouchcancel = null;
     // LOCKED (Live TV not on this plan, AJ Sep 18): a big centered banner, nothing else —
     // no chips, no guide, no clickable tiles. The catalog returns a single cklive:upgrade
@@ -1196,28 +1210,45 @@ async function livetvPage() {
     // chips = THIS region's real sections (AJ: "where is the separate sport or news") +
     // catalog extras. USA: Sports/News/Kids/Movies/Entertainment · UK: Sky Sports/EFL/News…
     const gd = await lvGuideData();
-    const secs = gd ? [...new Set(gd.channels.map(c => c.section).filter(Boolean))] : [];
-    // 📅 Upcoming (AJ Oct 17 "upcoming games thing for all the nfl and so on, its own tab"):
-    // its own chip — every upcoming game across ALL sports, grouped by sport, in ET — from
-    // the same games.json the Live Now banner uses. US region only (games are US sports), so
-    // it sits right after Favorites only when no region is picked (parity with the TV app).
-    const genres = ['Guide', '★ Favorites', ...(lvRegion ? [] : ['📅 Upcoming']), ...secs, ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
+    const rawSecs = gd ? [...new Set(gd.channels.map(c => c.section).filter(Boolean))] : [];
+    // ORDER THE SECTION CHIPS (AJ Dec 8 "mainstream stuff first… NFL NBA separate sections,
+    // organized, easy to get to any game"): Sports leads, then each league gets its own chip
+    // (NFL/NBA/MLB/NHL/WNBA), then the entertainment lineup, then everything else A-Z. A
+    // section not named here keeps its natural order at the back, so new provider sections
+    // never vanish — they just sort last.
+    const SEC_PRIORITY = ['Sports', 'NFL', 'NBA', 'MLB', 'NHL', 'WNBA', 'Movies',
+        'Entertainment', 'News', 'Kids', 'Documentary', 'Lifestyle', 'Music', 'Faith',
+        'Weather', 'Shopping', 'General'];
+    const secs = rawSecs.slice().sort((a, b) => {
+        const ia = SEC_PRIORITY.indexOf(a), ib = SEC_PRIORITY.indexOf(b);
+        if (ia === -1 && ib === -1) return rawSecs.indexOf(a) - rawSecs.indexOf(b);
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    });
+    // CHIP ROW (AJ Dec 8 "put the tabs like guide, multiview, upcoming, sports"): Guide first,
+    // then the ⊞ Multiview launcher, then 📅 Upcoming, then the ordered sections (Sports +
+    // leagues up front). Favorites / Local / 24/7 / All Channels trail at the end — the
+    // utility chips, out of the way of the stuff people reach for.
+    // 📅 Upcoming (AJ Oct 17): its own chip — every upcoming game across ALL sports, grouped
+    // by sport, in ET — from the same games.json the Live Now banner uses. US region only.
+    const MULTIVIEW = '⊞MULTIVIEW ';   // sentinel: special launcher, not a genre value
+    const genres = ['Guide', MULTIVIEW, ...(lvRegion ? [] : ['📅 Upcoming']), ...secs,
+        '★ Favorites', ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
     chips.innerHTML = '';
     for (const g of genres) {
         const b = document.createElement('button');
+        if (g === MULTIVIEW) {
+            // ⊞ MULTIVIEW (Nov 27, AJ "up to 4 channels at the same time"): opens the 2x2 grid
+            // overlay; not a genre chip, it doesn't change lvGenre or re-render the page.
+            b.className = 'lv-chip mv-chip';
+            b.textContent = '⊞ Multiview';
+            b.onclick = () => { if (window._ckMvHost) return window._ckMvHost(); lvMultiview('', '', ''); };
+            chips.appendChild(b);
+            continue;
+        }
         b.className = 'lv-chip' + (g === lvGenre ? ' on' : '');
         b.textContent = g;
         b.onclick = () => { lvGenre = g; livetvPage(); };
         chips.appendChild(b);
-    }
-    // ⊞ MULTIVIEW (Nov 27, AJ "up to 4 channels at the same time" — web first): opens the
-    // 2x2 grid overlay; not a genre chip, it doesn't change lvGenre or re-render the page.
-    {
-        const mb = document.createElement('button');
-        mb.className = 'lv-chip mv-chip';
-        mb.textContent = '⊞ Multiview';
-        mb.onclick = () => { if (window._ckMvHost) return window._ckMvHost(); lvMultiview('', '', ''); };
-        chips.appendChild(mb);
     }
     // SEARCH channels + shows (AJ Sep 17): server matches channel names AND anything in
     // the next 24h of guide. Renders into the grid only — the input never rebuilds, so
@@ -1270,7 +1301,19 @@ async function livetvPage() {
     }
     if (secs.includes(lvGenre)) {
         // section view straight from guide data — instant, region-aware, no extra fetch
-        const chans = gd.channels.filter(c => c.section === lvGenre);
+        let chans = gd.channels.filter(c => c.section === lvGenre);
+        // SPORTS-FAMILY ordering (AJ Dec 8 "whats live now at the top… mainstream stuff
+        // first"): in Sports and the league sections, a channel with a game ON RIGHT NOW
+        // floats to the top, then the big national networks (ESPN/FOX/NBC/CBS/TNT/NFL Net…),
+        // then everyone else by name — so the games people want are the first thing they see.
+        if (['Sports', 'NFL', 'NBA', 'MLB', 'NHL', 'WNBA'].includes(lvGenre)) {
+            const MAIN = /\b(espn\d?|fox ?sports ?\d?|fs\d|nbc ?sports?|cbs ?sports?|\babc\b|\btnt\b|\btbs\b|nfl network|nba tv|mlb network|nhl network|\bbtn\b|sec network|acc ?network|golf channel)\b/i;
+            const liveNow = c => c.progs?.some(p => p.s <= now && p.e > now
+                && /\bvs\.?\b|\s@\s|\bat\b|\blive\b/i.test(p.t || ''));
+            const rank = c => (liveNow(c) ? 0 : 2) + (MAIN.test(c.cleanName || c.name || '') ? 0 : 1);
+            chans = chans.slice().sort((a, b) => rank(a) - rank(b)
+                || String(a.cleanName || a.name).localeCompare(String(b.cleanName || b.name)));
+        }
         const guideList = chans.map(c => ({ id: 'cklive:' + c.id, name: c.name, now: (c.progs.find(p => p.s <= now && p.e > now) || {}).t || '' }));
         grid.innerHTML = chans.length ? '' : '<div class="lv-loading">Nothing here right now.</div>';
         for (const c of chans) {
@@ -1541,8 +1584,14 @@ async function cineRow(type, id, genre, pages = 1) {
 }
 async function idsRow(type, ids) {
     const metas = await Promise.all(ids.map(async id => {
-        const m = (await j(`${CINE}/meta/movie/${id}.json`))?.meta
-            || await airShift((await j(ckMeta('series', id)))?.meta);
+        // Cinemeta's MOVIE endpoint returns a bogus-but-truthy meta for several MCU *series*
+        // ids (WandaVision/Loki/Hawkeye… — WandaVision came back as "Popolvar"), so a plain
+        // movie-first lookup showed the wrong name/description/poster. Our /ckmeta series
+        // endpoint is AUTHORITATIVE — it returns null unless the id is a real series — so check
+        // it FIRST; anything it doesn't know is a movie. (The curated MCU/X-Men lists mix films
+        // and the Disney+ shows in watch order, so one row legitimately holds both types.)
+        const m = await airShift((await j(ckMeta('series', id)))?.meta)
+            || (await j(`${CINE}/meta/movie/${id}.json`))?.meta;
         if (m) return m;
         // Cinemeta doesn't know far-future titles yet (VisionQuest) — TMDB does; the tile
         // still shows in watch order, clicking gets the standard unaired treatment (Sep 17)
@@ -1555,7 +1604,29 @@ async function idsRow(type, ids) {
     for (const m of metas) if (m) out.push({ id: m.id, type: m.type || type, name: m.name, poster: m.poster });
     return out;
 }
+// 👥 Members Are Watching — the addon's ck-members catalogs (what the other members have
+// actually been watching, ranked server-side by distinct-member count). ONE mixed row:
+// both types fetched, interleaved series/movie keeping each catalog's returned order —
+// NO profileMix, the order IS the signal. Guests / key-less accounts get [] (the slot
+// removes itself, same as any empty shelf). Same subKey+profile config segment as For You.
+async function membersRow() {
+    if (!hasService()) return [];
+    const base = withUser(S.addons[0].url.replace(/\/$/, ''));
+    const [sv, mv] = await Promise.all([
+        j(`${base}/catalog/series/ck-members.json`).catch(() => null),
+        j(`${base}/catalog/movie/ck-members.json`).catch(() => null)]);
+    const pick = (d, stype) => (d?.metas || [])
+        .map(m => ({ id: m.id, type: m.type || stype, name: m.name, poster: m.poster }));
+    const sl = pick(sv, 'series'), ml = pick(mv, 'movie');
+    const out = []; const seen = new Set();
+    const n = Math.max(sl.length, ml.length);
+    for (let i = 0; i < n; i++)
+        for (const t of [sl[i], ml[i]])
+            if (t && t.id && !seen.has(t.id)) { seen.add(t.id); out.push(t); }
+    return out;
+}
 async function rowItems(r) {
+    if (r.members) return membersRow();        // 👥 Members Are Watching: server order kept
     if (r.ids) return idsRow(r.type, r.ids);   // curated watch orders: EXACT order, never shuffled
     // theme category spanning both types (Superheroes/Zombies/…): movies + shows interleaved
     if (r.tvTmdb && r.tmdb) {
@@ -1929,10 +2000,23 @@ async function top10Row(holder) {
 }
 // 🔴 CREATOR LIVE (AJ's Twitch) — banner on web Home + a fullscreen in-app player. Shows
 // only while live; the frame/title/viewers refresh each Home load (server caches 60s).
+// Re-poll creator-live every 30s so the banner POPS IN for someone already sitting on
+// Home when AJ goes live (and drops when he stops) — before this it loaded once and never
+// rechecked. Single module-level timer; self-clears when the holder leaves the DOM.
+let creatorTimer = null;
+function pollCreator(holder) {
+    if (creatorTimer) { clearInterval(creatorTimer); creatorTimer = null; }
+    creatorBanner(holder);
+    creatorTimer = setInterval(() => {
+        if (!document.body.contains(holder)) { clearInterval(creatorTimer); creatorTimer = null; return; }
+        creatorBanner(holder);
+    }, 30000);
+}
 async function creatorBanner(holder) {
     try {
         const info = await j(`${SERVICE}/live/${S.subKey || 'x'}/creator.json`);
-        if (!info || !info.live) { holder.remove(); return; }
+        // Empty (don't remove) the holder when offline so the re-poll can refill it later.
+        if (!info || !info.live) { holder.className = ''; holder.innerHTML = ''; return; }
         const thumb = info.thumb ? info.thumb + (info.thumb.includes('?') ? '&' : '?') + 'cb=' + Math.floor(Date.now() / 30000) : '';
         holder.className = 'creator-live';
         holder.innerHTML = `
@@ -1948,9 +2032,14 @@ async function creatorBanner(holder) {
         const open = () => openCreatorPlayer(info);
         holder.querySelector('.cl-watch').onclick = open;
         holder.querySelector('.cl-frame').onclick = open;
-    } catch { holder.remove(); }
+    } catch { holder.className = ''; holder.innerHTML = ''; }
 }
 function openCreatorPlayer(j) {
+    // tell AJ who's tuning in (fire-and-forget; server dedupes per person ~30min, pings Telegram)
+    try {
+        const nm = (pstate().profiles || []).find(p => p.id === S.pid)?.name || 'Web viewer';
+        if (S.subKey) j(`${SERVICE}/live/${encodeURIComponent(S.subKey)}/creatorwatch?u=${encodeURIComponent(nm)}`).catch(() => {});
+    } catch {}
     const path = j.embedPath || `/live/twitchembed?c=${j.channel || ''}`;
     let chat = false;
     const ov = document.createElement('div');
@@ -1974,7 +2063,7 @@ async function home() {
     hero(st);
     // 🔴 creator-live banner at the TOP (only when AJ is streaming) — same as the TV app
     const creatorHolder = document.createElement('div'); rows.appendChild(creatorHolder);
-    creatorBanner(creatorHolder);
+    pollCreator(creatorHolder);
     // Continue Watching lives in a STABLE holder so the 60s sync can repaint just it
     cwHolderEl = document.createElement('div'); rows.appendChild(cwHolderEl);
     paintContinueRow();
@@ -2004,14 +2093,44 @@ async function home() {
         forYouRow('movie').then(x => fill(fm, 'For You — Movies', x));
         forYouRow('tv').then(x => fill(fs, 'For You — Series', x));
     }
+    // "Because you watched …" strips (Dec 6 pt3): per-PROFILE server rows (?p=<profileId>
+    // — the server filters history to this profile's meaningful watches, so the
+    // girlfriend's board stops echoing someone else's shows) and SPREAD through the board
+    // (one empty holder after For You, then one after every 3 shelves) instead of a
+    // bunched block — strips slot into pre-placed holders so nothing ever shifts or
+    // displaces an existing shelf (Members Are Watching included). Purple labels.
+    const mlHolders = [];
+    const mlSlot = () => { const h = document.createElement('div'); rows.appendChild(h); mlHolders.push(h); };
+    if (!S.guest && S.subKey && hasService()) {
+        mlSlot();   // first strip keeps its spot right under For You
+        j(`${SERVICE}/morelike/${encodeURIComponent(S.subKey)}/home.json?p=${encodeURIComponent(S.pid || '')}`).then(d => {
+            (d?.strips || []).slice(0, 5).forEach((stp, i) => {
+                const holder = mlHolders[i];
+                if (!holder || !stp?.items?.length) return;
+                const l = document.createElement('div'); l.className = 'row-label';
+                l.textContent = stp.title; l.style.color = '#a855f7';
+                holder.appendChild(l);
+                const s = document.createElement('div'); s.className = 'strip';
+                for (const it of stp.items) s.appendChild(posterEl({ id: it.id, type: it.type, name: it.name, poster: it.poster }));
+                holder.appendChild(s);
+            });
+        }).catch(() => {});
+    }
     // the profile's shelf line-up SYNCS from the account (same picks as the Firestick)
     const enabled = (st.shelves && st.shelves.length) ? st.shelves : CK_CAT.DEFAULT_SHELVES;
+    // Dec 8 (AJ "4-5 spread out, not side by side, every 3-5 rows works"): strip count
+    // scales with the line-up — 1 + shelves/3, capped at 5 — and a holder lands after every
+    // 3rd shelf, so strips always have a few rows between them and a short board never gets
+    // congested. No end-parking: fewer shelves simply means fewer strips.
+    const mlMax = Math.min(5, 1 + Math.floor(enabled.length / 3));
     // render in the USER'S chosen order (was SHELF_CATALOG order, which ignored reordering)
+    let shelfN = 0;
     for (const label of enabled) {
         const r = CK_CAT.SHELF_CATALOG.find(x => x.label === label);
         if (!r) continue;
         const s = slot(r.label);
         rowItems(r).then(items => fill(s, r.label, items));
+        if (++shelfN % 3 === 0 && mlHolders.length && mlHolders.length < mlMax) mlSlot();
     }
 }
 
@@ -2266,7 +2385,23 @@ async function detail(t) {
         <div id="d-cast" class="cast-row"></div>
         <div id="d-wtw" class="wtw"></div>
         </div></div>
+        <div id="d-morelike"></div>
         <div id="d-eps"></div><div id="d-streams" class="streams"></div>`;
+    // More Like This (Dec 6): personalized row from the server's TMDB graph — same card
+    // rendering as every other strip; label carries the purple accent like the TV app.
+    (async () => {
+        if (S.guest || !S.subKey || !hasService()) return;
+        const d = await j(`${SERVICE}/morelike/${encodeURIComponent(S.subKey)}/${imdb}.json?p=${encodeURIComponent(S.pid || '')}`).catch(() => null);
+        const items = (d?.items || []).slice(0, 30);
+        const holder = $('d-morelike');
+        if (!items.length || !holder || cur?.imdb !== imdb) return;   // stale fetch after nav = skip
+        const l = document.createElement('div'); l.className = 'row-label';
+        l.textContent = 'More Like This'; l.style.color = '#a855f7';
+        holder.appendChild(l);
+        const s = document.createElement('div'); s.className = 'strip';
+        for (const it of items) s.appendChild(posterEl({ id: it.id, type: it.type, name: it.name, poster: it.poster }));
+        holder.appendChild(s);
+    })();
     // trailer (AJ Sep 13: web had no trailer option) — plays in an in-app overlay
     const ytId = meta.trailers?.[0]?.source || meta.trailerStreams?.[0]?.ytId || null;
     if (ytId) { $('d-trailer').classList.remove('hidden'); $('d-trailer').onclick = () => playTrailerWeb(ytId); }
@@ -2831,6 +2966,7 @@ async function startPhPoll(sid, label) {
 }
 async function play(url, label, sid, subs = null, opts = {}) {
     phPollTok++;   // starting anything cancels a pending waiting-screen poll
+    if (opts.ph) subs = null;   // episode subs must not render over the waiting clip (AJ Dec 7)
     // device id on the stream URL itself (Oct 22): same uuid as the beat/resume beacons,
     // so the server's slot bookkeeping sees ONE install, not a bare IP
     if (/\/(tbplay|play)\//.test(url) && !/[?&]d=/.test(url))
@@ -3273,6 +3409,10 @@ async function discover() {
     let items;
     if (cat.ids) {   // curated watch orders (Marvel chrono etc.): exact order
         items = await idsRow(cat.type, cat.ids);
+    } else if (cat.members) {
+        // 👥 Members Are Watching (joins the dropdown when picked as a home shelf) —
+        // server-ranked mixed row; genre/year pickers don't apply (like curated orders)
+        items = await membersRow();
     } else if (cat.tvTmdb && cat.tmdb && !cat.foryou) {
         // movies-AND-shows catalog (Apocalypse etc.) — both halves, year + genre honored
         let mp = withGenre(cat.tmdb, 'movie'), tp = withGenre(cat.tvTmdb, 'tv');
@@ -3414,7 +3554,17 @@ function library() {
 document.querySelectorAll('.rail-item.nav').forEach(n => n.onclick = () => nav(n.dataset.nav));
 
 // ---------- active profile ----------
-function pstate() { return S.state.states?.[S.pid] || S.state; }
+function pstate() {
+    // Dec 15 (AJ+Eli libraries unioned): NEVER fall back to the account-level legacy lists —
+    // they are "whichever profile pushed last" (historically a union of everyone), so a
+    // profile with a missing states slot inherited the whole household's library and then
+    // pushed it back as its own. A missing slot now starts EMPTY, like a new profile should.
+    if (S.pid) {
+        S.state.states = S.state.states || {};
+        return S.state.states[S.pid] = S.state.states[S.pid] || {};
+    }
+    return S.state;
+}
 // full profile manager (switch / add / rename / avatar / delete) — same as the apps
 const AVATARS = CK_CAT.AVATAR_CHOICES;   // same 24 as the TV app
 $('rail-profile').onclick = () => { if (!S.guest && S.token) profileManager(); };
@@ -3580,7 +3730,7 @@ function applyAccent() {
     // the whole stylesheet themes off var(--accent); just point it at the profile's pick
     document.documentElement.style.setProperty('--accent', PREF('accent', '') || '#7B5BF5');
 }
-const PREF = (k, d) => JSON.parse(localStorage.getItem('ckp-' + k) ?? JSON.stringify(d));
+const PREF = (k, d) => { try { return JSON.parse(localStorage.getItem('ckp-' + k) ?? JSON.stringify(d)); } catch { return d; } };   // Dec 23: a corrupt saved value threw everywhere
 const SETPREF = (k, v) => {
     localStorage.setItem('ckp-' + k, JSON.stringify(v));
     if (!S.guest && PREF_MAP[k]) {
@@ -3648,10 +3798,11 @@ function renderSettings() {
     const h = document.createElement('h2'); h.textContent = 'Settings'; body.appendChild(h);
     // user card — avatar circle + who you are + access line (Stremio's account header)
     const card = document.createElement('div'); card.className = 'user-card';
+    const _dev = S.access?.devices > 0 ? ` · 🖥️ ${S.access.devices} device${S.access.devices === 1 ? '' : 's'}` : '';
     const statusLine = S.guest || !S.email ? 'Tap to sign in'
-        : S.access?.daysLeft > 3650 ? 'Lifetime access'
-        : (S.access?.expires && S.access?.daysLeft >= 0) ? `Access through ${S.access.expires} · ${S.access.daysLeft} days left`
-        : 'Signed in';
+        : S.access?.daysLeft > 3650 ? 'Lifetime access' + _dev
+        : (S.access?.expires && S.access?.daysLeft >= 0) ? `Access through ${S.access.expires} · ${S.access.daysLeft} days left${_dev}`
+        : 'Signed in' + _dev;
     card.innerHTML = `<div class="uc-avatar">${(S.email || 'G')[0].toUpperCase()}</div>
         <div><div class="uc-email">${S.email || 'Guest'}</div><div class="uc-sub muted">${statusLine}</div></div>`;
     if (S.guest || !S.email) card.onclick = () => { localStorage.removeItem('ck'); location.reload(); };
@@ -3961,3 +4112,95 @@ function aboutPage() {
         if (ck.platform !== 'web') vRow.querySelector('.srow-value').textContent = await ck.version();
     });
 }
+
+// ---------------------------------------------------------------------------
+// STRIP CHEVRONS + SHIFT-WHEEL (Dec 6, AJ: "no way to scroll left to right on web on my
+// desktop without trackpad"). Fully generic: one fixed-position ‹ › pair, re-aimed at
+// whatever horizontal scroller the mouse is over (computed-style detection — home shelves,
+// Because-you-watched rows, Top 10, cast strips, detail/MLT rows, live-game strips… all of
+// them, with zero per-strip wiring and surviving every re-render). Left paddle hides at
+// scroll 0, right at max; click = smooth scroll by 90% of the visible width.
+// Shift+wheel over a strip scrolls it horizontally; PLAIN wheel keeps scrolling the page.
+// TV-safe: bails under tvnav's exact activation gate, uses addEventListener (tvnav's
+// focus scan only picks up .onclick PROPERTIES), and hides on hover-less (touch) devices.
+(() => {
+    try {   // same activation inputs as tvnav.js — if the TV overlay would run, we don't
+        const m = /[?&]tv=([^&#]*)/.exec(String(location.search || ''));
+        const tvParam = m ? decodeURIComponent(m[1]) : null;
+        let lsFlag = null; try { lsFlag = localStorage.getItem('ckTvNav'); } catch {}
+        const uaTV = /Tizen|Web0S/.test(String(navigator.userAgent || ''));
+        if (!(tvParam === '0' || lsFlag === '0') && ((tvParam && tvParam !== '0') || lsFlag === '1' || uaTV)) return;
+        if (window.matchMedia && matchMedia('(hover: none)').matches) return;   // touch scrolls by swipe
+    } catch {}
+
+    let cur = null;   // the strip the mouse is over (or null)
+    const mk = dir => {
+        const b = document.createElement('div');
+        b.className = 'ck-chev';
+        b.textContent = dir < 0 ? '‹' : '›';
+        b.setAttribute('aria-hidden', 'true');   // mouse-only affordance; not in tab order
+        b.addEventListener('click', e => {
+            e.stopPropagation();
+            if (cur && cur.isConnected) cur.scrollBy({ left: dir * Math.round(cur.clientWidth * 0.9), behavior: 'smooth' });
+        });
+        document.body.appendChild(b);
+        return b;
+    };
+    const L = mk(-1), R = mk(1);
+
+    // walk up from the hovered node to the nearest HORIZONTAL-only scroller.
+    // scrollHeight tolerance skips two-axis scrollers like the EPG grid (it pans vertically
+    // too — paddles there would fight the grid); hovering a paddle itself keeps the pair up.
+    const findStrip = t => {
+        for (let el = t; el && el.nodeType === 1 && el !== document.documentElement; el = el.parentElement) {
+            if (el === L || el === R) return cur;
+            if (el.clientWidth > 120 && el.scrollWidth > el.clientWidth + 24 &&
+                el.scrollHeight <= el.clientHeight + 24) {
+                const o = getComputedStyle(el).overflowX;
+                if (o === 'auto' || o === 'scroll') return el;
+            }
+        }
+        return null;
+    };
+
+    const paint = () => {
+        if (!cur || !cur.isConnected) return hide();
+        const r = cur.getBoundingClientRect();
+        if (r.bottom < 40 || r.top > innerHeight - 10 || r.width < 120) return hide();
+        const h = Math.max(40, Math.min(96, Math.round(r.height) - 10));   // paddle hugs short chip rows too
+        const y = Math.round(r.top + (r.height - h) / 2);
+        for (const b of [L, R]) { b.style.height = h + 'px'; b.style.top = y + 'px'; }
+        L.style.left = Math.round(r.left + 6) + 'px';
+        R.style.left = Math.round(r.right - 44) + 'px';
+        const max = cur.scrollWidth - cur.clientWidth;
+        L.classList.toggle('show', cur.scrollLeft > 4);
+        R.classList.toggle('show', cur.scrollLeft < max - 4);
+    };
+    const hide = () => {
+        if (cur) cur.removeEventListener('scroll', paint);
+        cur = null;
+        L.classList.remove('show'); R.classList.remove('show');
+    };
+
+    document.addEventListener('mouseover', e => {
+        const s = findStrip(e.target);
+        if (s === cur) return;
+        hide();
+        cur = s;
+        if (cur) { cur.addEventListener('scroll', paint, { passive: true }); paint(); }
+    });
+    // page (#content) scrolls under fixed paddles — chase the strip or get out of the way
+    document.addEventListener('scroll', () => { if (cur) paint(); }, { capture: true, passive: true });
+    window.addEventListener('resize', () => { if (cur) paint(); });
+    document.documentElement.addEventListener('mouseleave', hide);
+
+    // Shift+wheel = horizontal scroll on the hovered strip. Plain wheel is left alone so
+    // the page keeps scrolling like every other site (chevrons are the primary control).
+    document.addEventListener('wheel', e => {
+        if (!e.shiftKey || e.ctrlKey) return;   // ctrl+wheel = browser zoom, don't touch
+        const s = findStrip(e.target);
+        if (!s) return;
+        e.preventDefault();
+        s.scrollBy({ left: e.deltaY || e.deltaX, behavior: 'auto' });
+    }, { passive: false });
+})();

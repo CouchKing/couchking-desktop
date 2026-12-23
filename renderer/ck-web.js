@@ -130,6 +130,7 @@
                 <video autoplay playsinline></video>
                 <canvas class="wp-hold hidden"></canvas>
                 <div class="wp-cue"></div>
+                <div class="wp-phstat"></div>
                 <div class="wp-ui">
                   <div class="wp-top">
                     <button class="wp-btn wp-back">‹ Back</button><span class="wp-title"></span>
@@ -601,6 +602,9 @@
             const noticeChrome = (on) => {
                 for (const sel of ['.wp-bar', '.wp-times', '.wp-ends'])
                     { const el = player.querySelector(sel); if (el) el.style.display = on ? 'none' : ''; }
+                // episode subs otherwise render over the waiting/notice clip — AJ Dec 7
+                // "why do i see subtitles playing but it says caching, people hate that"
+                const cue = player.querySelector('.wp-cue'); if (cue) cue.style.visibility = on ? 'hidden' : '';
                 if (on) nextCard.classList.add('hidden');
             };
             function maybeNotice() {
@@ -613,8 +617,47 @@
                 // a resume point deeper than the clip = ffmpeg opens past EOF = black screen
                 if (state.offset >= d - 1) seekTo(0);
                 armNoticeProbe();
+                startStatPoll();
             }
-            function armNoticeProbe() {
+            // REAL CACHING NUMBERS (Dec 7, AJ "percent and seconds physically on the screen"):
+            // while a /tb/ stream loops the waiting clip, poll the resolver's /tbstat mirror —
+            // honest %/ETA painted BIG over the clip (the title line looked weird). The poll
+            // tightens to 2s near the finish, and "ready" fires the swap probe IMMEDIATELY —
+            // the old 20s cadence left Brandon staring at "Ready" for minutes.
+            function startStatPoll() {
+                // members play the ADDON form (/tbplay/<key>/<hash>) — mirrored at /tbstat
+                if (!state || !/\/(tbplay|tb)\//.test(url)) return;
+                const statUrl = url.includes('/tbplay/') ? url.replace('/tbplay/', '/tbstat/')
+                                                         : url.replace('/tb/', '/tbstat/');
+                clearTimeout(state.statT);
+                const sEl = player.querySelector('.wp-phstat');
+                if (sEl) { sEl.textContent = 'caching…'; sEl.style.display = 'block'; }
+                const my = (state.statSeq = (state.statSeq || 0) + 1);
+                const tick = async () => {
+                    if (!state || !state.notice || state.statSeq !== my) return;
+                    let wait = 3000;   // Dec 23: 5s -> 3s (TV 2.0.345 parity)
+                    try {
+                        const st = await (await fetch(statUrl)).json();
+                        if (!state || !state.notice || state.statSeq !== my) return;
+                        const pct = Math.floor(st.pct || 0), eta = st.etaSec || -1;
+                        const spd = st.speedBps > 50000 ? ` · ${(st.speedBps * 8 / 1e6).toFixed(1)} Mbps` : '';
+                        if (pct >= 85 || (eta >= 0 && eta <= 20)) wait = 2000;
+                        const txt =
+                            st.state === 'ready' ? '100% · starting…'
+                          : st.state === 'finishing' ? '100% · finishing up…'
+                          : st.state === 'rescuing' ? 'grabbing a different copy…'
+                          : (st.state === 'stalled' || eta > 1800) ? `${pct}% · finding a faster copy`
+                          : st.state === 'caching' ? `${pct}%` + spd
+                              + (eta > 0 && eta <= 120 ? ` · ${eta}s` : eta > 120 ? ` · ${Math.round(eta / 60)} min` : '')
+                          : st.state === 'starting' ? 'starting…' : '';
+                        if (sEl && txt) sEl.textContent = txt;
+                        if (st.state === 'ready') armNoticeProbe(0);   // swap NOW, not next tick
+                    } catch {}
+                    if (state && state.notice && state.statSeq === my) state.statT = setTimeout(tick, wait);
+                };
+                tick();
+            }
+            function armNoticeProbe(ms = 20000) {
                 if (!state) return;
                 clearTimeout(state.noticeT);
                 state.noticeT = setTimeout(async () => {
@@ -635,6 +678,9 @@
                     // the viewer meant to be; if it's somehow STILL short, the re-probe re-flags
                     state.notice = false;
                     state.nextShown = false;
+                    clearTimeout(state.statT); state.statSeq = (state.statSeq || 0) + 1;
+                    const se = player.querySelector('.wp-phstat');
+                    if (se) se.style.display = 'none';   // readout off with the real stream
                     noticeChrome(false);
                     state.dur = 0;
                     httpText(`${SVC}/webplay/probe?u=${u}`).then(t => {
@@ -643,7 +689,7 @@
                     }).catch(() => {});
                     seekTo(state.resumeSec || 0);
                     v.play().catch(() => {});
-                }, 20000);
+                }, ms);
             }
             // PiP + OS media controls (AJ Sep 28): expose 10s-back / 10s-forward / Next-episode as
             // buttons inside the Picture-in-Picture window (and the OS/lock-screen media UI) via the

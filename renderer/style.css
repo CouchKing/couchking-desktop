@@ -253,6 +253,12 @@ select:focus, select:hover { border-color:var(--accent); }
 #web-player .wp-cue { position:absolute; left:50%; transform:translateX(-50%); bottom:9vh; max-width:68%;
                       color:#fff; font-weight:600; text-align:center; line-height:1.35; white-space:pre-line;
                       padding:.15em .45em; border-radius:6px; z-index:5; pointer-events:none; display:none; }
+/* big honest caching readout over the purple waiting clip (AJ Dec 7: % + seconds ON the
+   screen, not the title line) */
+#web-player .wp-phstat { position:absolute; left:50%; transform:translateX(-50%); top:9vh; /* Dec 23: above the logo */
+                         color:#fff; font-weight:800; font-size:2.4rem; text-align:center;
+                         padding:.15em .6em; border-radius:14px; background:rgba(0,0,0,.4);
+                         z-index:6; pointer-events:none; display:none; }
 /* Skip intro — pill inside the learned window, bottom-left like the TV player;
    Dismiss beside it hides the pill for the window (AJ Oct 15) */
 #web-player .wp-skiprow { position:absolute; left:2rem; bottom:170px; display:flex; gap:.5rem; align-items:center; }
@@ -833,3 +839,15 @@ select:focus, select:hover { border-color:var(--accent); }
 /* multiview zombie-host: live player stays alive invisibly while the grid drives it */
 #web-player.wp-mvmode{background:transparent !important;pointer-events:none}
 #web-player.wp-mvmode .wp-ui,#web-player.wp-mvmode .wp-cue,#web-player.wp-mvmode .wp-hold,#web-player.wp-mvmode .lv-guidepanel{display:none !important}
+/* STRIP CHEVRONS (Dec 6, AJ "no way to scroll left to right on web on my desktop without
+   trackpad"): Netflix-style hover paddles on every horizontal strip — fixed-position pair
+   reused globally (app.js, bottom), so re-rendered shelves never lose them. Mouse-only:
+   hidden on touch devices and never created under tvnav (TV shells). z 50 = above shelves,
+   below #gate(90)/#web-player(100)/.ck-ask(400). */
+.ck-chev { position:fixed; z-index:50; width:38px; display:none; align-items:center; justify-content:center;
+  background:rgba(10,10,20,.84); border:1px solid rgba(168,85,247,.55); color:#a855f7; border-radius:10px;
+  font-size:1.6rem; font-weight:700; line-height:1; cursor:pointer; user-select:none;
+  backdrop-filter:blur(4px); box-shadow:0 2px 12px #0008; transition:background .15s, color .15s; }
+.ck-chev:hover { background:#a855f7; color:#fff; }
+.ck-chev.show { display:flex; }
+@media (hover: none) { .ck-chev { display:none !important; } }

@@ -14,6 +14,11 @@ const CK_CAT = (() => {
 
     // label, type, {tmdb|cine genre|ids}
     const SHELF_CATALOG = [
+        // 👥 what the fleet is actually watching — the addon's ck-members catalogs (movies +
+        // series, ranked by distinct-member count server-side). members:true routes to
+        // membersRow() in app.js (one MIXED row, server order kept). OPT-IN: not in
+        // DEFAULT_SHELVES, a member turns it on in Settings → Shelves. (AJ Nov 27)
+        { label: "👥 Members Are Watching", type: "movie", members: true },
         { label: "Coming Soon", type: "movie", tmdb: "movie/upcoming" },
         { label: "Trending Today", type: "movie", tmdb: "trending/movie/day" },
         { label: "Christmas Movies", type: "movie", tmdb: "discover/movie?with_keywords=207317&sort_by=popularity.desc" },
