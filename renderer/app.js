@@ -1336,8 +1336,13 @@ async function livetvPage() {
     const SPORT_SECS = ['Sports', 'NFL', 'NBA', 'MLB', 'NHL', 'WNBA'];
     const secsShown = sportsOn ? secs : secs.filter(x => !SPORT_SECS.includes(x));
     if (!sportsOn && (lvGenre === '📅 Upcoming' || SPORT_SECS.includes(lvGenre))) lvGenre = 'Guide';
-    const genres = ['On Now', 'Guide', ...(lvRegion || !sportsOn ? [] : ['📅 Upcoming']), ...secsShown,
+    // Dec 26 (AJ "why all the tabs and not the new guide"): on a screen wide enough for the
+    // guide's Jump To list, the top is just On Now · Guide — every section lives in Jump To.
+    // Narrow screens (no Jump To) keep the strip, like the phone app.
+    const wideJump = !matchMedia('(max-width:900px)').matches && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2;
+    const allTabs = ['On Now', 'Guide', ...(lvRegion || !sportsOn ? [] : ['📅 Upcoming']), ...secsShown,
         '★ Favorites', ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
+    const genres = wideJump ? allTabs.filter(g => g === 'On Now' || g === 'Guide' || g === lvGenre) : allTabs;
     chips.innerHTML = '';
     for (const g of genres) {
         const b = document.createElement('button');
