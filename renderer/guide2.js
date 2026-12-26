@@ -439,6 +439,18 @@ jumpTo(i) {
 
 favOf(c) { return c.fav !== this.favFlips.has(c.id); },
 
+// 🔔 hold / right-click a programme that hasn't started = reminder (host decides); anything
+// else keeps the ★ toggle. opts.reminders is the host's Set of 'cklive:<id>:<startMs>'.
+_holdOn(hit, c) {
+    const up = c.section === 'Upcoming';
+    const p = up ? c.progs[c.progs.length - 1] : (hit.inCh ? null : c.progs[hit.entry]);
+    if (p && p.s > Date.now() && this.opts.onRemind) {
+        try { this.opts.onRemind(c, p, () => this.invalidate()); } catch {}
+        return;
+    }
+    this._toggleFav(c);
+},
+
 _toggleFav(c) {
     const on = !this.favOf(c);
     if (this.favFlips.has(c.id)) this.favFlips.delete(c.id); else this.favFlips.add(c.id);
@@ -573,7 +585,7 @@ _bind() {
             down = null;
             const hit = this._hitAt(e);
             const row = hit && this.rows[hit.row];
-            if (row && row.ch) { this._applyHit(hit); this._toggleFav(row.ch); }
+            if (row && row.ch) { this._applyHit(hit); this._holdOn(hit, row.ch); }
         }, 550);
     };
     this._onPMove = (e) => {
@@ -597,7 +609,7 @@ _bind() {
         e.preventDefault();
         const hit = this._hitAt(e);
         const row = hit && this.rows[hit.row];
-        if (row && row.ch) { this._applyHit(hit); this._toggleFav(row.ch); }
+        if (row && row.ch) { this._applyHit(hit); this._holdOn(hit, row.ch); }
     };
     cv.addEventListener('pointerdown', this._onPDown);
     cv.addEventListener('pointermove', this._onPMove);
@@ -882,7 +894,8 @@ _draw() {
                 const x1 = this.xOfTime(Math.min(p.e, this.winEnd));
                 if (x1 < this.chColW) continue;
                 if (x0 > w) break;
-                this._cell(ctx, x0, x1, y0, p.t, p.s,
+                this._cell(ctx, x0, x1, y0,
+                    (p.s > now && this.opts.reminders && this.opts.reminders.has('cklive:' + c.id + ':' + p.s)) ? '🔔 ' + p.t : p.t, p.s,
                     p.s <= now && p.e > now, p.e <= now,
                     focusRow && !this.inChannelCol && pi === this.curEntry, hovEntry === pi,
                     true, red, cellLive, cellLiveRed, cellFocus, focusStroke);

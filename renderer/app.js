@@ -778,7 +778,27 @@ let _lvRenderGen = 0;   // bumped on every page/guide re-render — orphans stal
 // NEW canvas guide (guidev2 — TV-app parity, Nov 14): same painted-grid engine as the TV's
 // GuideCanvas, mouse/touch/keyboard. Falls back to the classic DOM guide on ANY failure so
 // the page can never go blank; localStorage ckguidev2='0' opts a browser out entirely.
+const lvReminders = new Set();
+async function lvLoadReminders() {
+    if (!S.email || !S.token) return;
+    const d = await j(`${SERVICE}/tvapp/notif-feed?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&pid=${encodeURIComponent(S.pid || '')}`).catch(() => null);
+    if (!d || !Array.isArray(d.games)) return;
+    lvReminders.clear(); for (const g of d.games) if (g && g.id) lvReminders.add(g.id);
+}
+async function lvToggleReminder(c, p, redraw) {
+    if (!S.email || !S.token) return toast('Sign in first');
+    const id = 'cklive:' + c.id + ':' + p.s, on = !lvReminders.has(id);
+    const title = String(p.t || '').replace(/^[^A-Za-z0-9]+/, '');
+    const r = await fetch(`${SERVICE}/tvapp/notif-game`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ e: S.email, t: S.token, pid: S.pid || 'any', id, title, start: Math.floor(p.s / 1000),
+            kind: c.section === 'Upcoming' ? 'game' : 'show', ch: c.name, on }) }).then(x => x.json()).catch(() => null);
+    if (!r || !r.ok) return toast("Couldn't update that — try again");
+    if (on) lvReminders.add(id); else lvReminders.delete(id);
+    toast(on ? `🔔 Reminder set — your phone gets a heads-up about 10 min before ${title}` : `🔕 Reminder canceled — ${title}`);
+    try { redraw && redraw(); } catch {}
+}
 async function lvRenderGuide2(grid) {
+    lvLoadReminders().then(() => { try { grid.querySelector('canvas') && window.CKGuide2 && CKGuide2.current && CKGuide2.current.invalidate(); } catch {} });
     const gen = ++_lvRenderGen;
     try {
         const d = await lvGuideData();
@@ -799,6 +819,10 @@ async function lvRenderGuide2(grid) {
             // Dec 26 (TV 2.0.389 parity): sections once each, Upcoming near the top, Local + 24/7
             // at the very end, a Jump To list with Search first, one Sports switch for all of it
             jump: true, sports: PREF('guidesports', true),
+            // 🔔 hold (touch) / right-click a show, movie or game that hasn't started = reminder
+            // — same per-profile store as the apps, so the bell shows on every device and the
+            // phone gets the notification ~10 min before (AJ Dec 26)
+            reminders: lvReminders, onRemind: (c, p, redraw) => lvToggleReminder(c, p, redraw),
             extraUrl: lvRegion ? '' : `${SERVICE}/live/${S.subKey}/guidex.json`,
             onSearch: () => { const i = document.getElementById('lv-msearch') || document.querySelector('#livetv-chips input[type=search]'); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); } },
             epgDescUrl: id => `${SERVICE}/live/${S.subKey}/epgdesc.json?ch=${encodeURIComponent(id)}`,
