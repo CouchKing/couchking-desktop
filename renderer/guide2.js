@@ -80,7 +80,16 @@ const CSS = `
 .ckg2-det-t{font-size:17px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-top:2px}
 .ckg2-det-d{color:${DIM};font-size:12px;max-height:2.6em;overflow:hidden;padding-top:2px}
 .ckg2-cv{flex:1;min-height:0;display:block;width:100%;height:100%;cursor:default;touch-action:none}
-.ckg2-cvwrap{flex:1;min-height:0;position:relative}
+.ckg2-cvwrap{flex:1;min-height:0;min-width:0;position:relative}
+.ckg2-body{flex:1;min-height:0;display:flex;gap:8px}
+.ckg2-jump{width:190px;flex:none;overflow-y:auto;display:none;scrollbar-width:thin;padding-right:2px}
+.ckg2.has-jump .ckg2-jump{display:block}
+.ckg2-jump-h{font-size:11px;letter-spacing:.08em;color:#8E88AA;padding:7px 12px 6px}
+.ckg2-jump button{display:block;width:100%;text-align:left;background:none;border:0;color:#C9C2F2;font:inherit;font-size:14px;padding:8px 12px;border-radius:9px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ckg2-jump button:hover{background:#241F3D;color:#fff}
+.ckg2-jump button.on{background:#2E2752;color:#fff}
+.ckg2-jump button.red::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#E64545;margin-right:8px;vertical-align:middle}
+@media(max-width:900px){.ckg2.has-jump .ckg2-jump{display:none}}
 .ckg2-legend{color:#6F6895;font-size:11px;padding:5px 12px 8px;flex:none;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 @media(max-width:700px){.ckg2-legend{display:none}.ckg2-det-bar{width:90px}.ckg2-det-t{font-size:15px}}
@@ -176,7 +185,13 @@ _buildDom() {
     const legend = document.createElement('div'); legend.className = 'ckg2-legend';
     legend.textContent = '▲ ▼  channels      ◀ ▶  programs      Enter  watch      F / right-click  ★ favorite      drag or scroll to pan';
 
-    r.append(tabs, det, wrap, legend);
+    // JUMP TO (Dec 26, TV parity): a section list beside the grid on wide screens — 🔎 Search
+    // first, then every section once; click = scroll the guide there
+    const body = document.createElement('div'); body.className = 'ckg2-body';
+    this.jumpEl = document.createElement('div'); this.jumpEl.className = 'ckg2-jump';
+    if (this.opts.jump) r.classList.add('has-jump');
+    body.append(this.jumpEl, wrap);
+    r.append(tabs, det, body, legend);
 },
 
 _metrics() {
@@ -208,12 +223,27 @@ async _load() {
     }
     this._build();
     this.snapToNow(true);
+    // Local + 24/7 sections (their own file, so the main guide stays small) land behind the grid
+    if (o.extraUrl && !this.extra) {
+        fetch(o.extraUrl, { credentials: 'same-origin' }).then(r => r.json()).then(x => {
+            if (!this.alive || !x || !Array.isArray(x.channels)) return;
+            this.extra = x.channels; this._build();
+        }).catch(() => {});
+    }
     // 🔴 live-sports sections merged on top when the fetch lands; submit keeps the cursor put
     if (o.gamesUrl && !this.games) {
         fetch(o.gamesUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => {
             if (!this.alive || !g || !Array.isArray(g.sports)) return;
             this.games = g; this._build();
         }).catch(() => {});
+        // live scores + games starting/ending: re-read once a minute while the guide is up
+        clearInterval(this._gamesTick);
+        this._gamesTick = setInterval(() => {
+            if (!this.alive) return clearInterval(this._gamesTick);
+            fetch(o.gamesUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => {
+                if (this.alive && g && Array.isArray(g.sports)) { this.games = g; this._build(); }
+            }).catch(() => {});
+        }, 60000);
     }
 },
 
@@ -253,32 +283,85 @@ _build(keepRowIndex) {
     if (this.day === 0 && this.games) {
         const byId = new Map(d.channels.map(c => [String(c.id), c]));
         const seen = new Set();
+        const o2 = this.opts || {};
+        const favs2 = new Set(o2.favTeams || []);
+        const nowMs = Date.now();
+        const mine = [];
+        // a game in progress shows its score in the cell that is on right now
+        const withScore = (ch, g) => {
+            const sl = o2.scoreOf ? o2.scoreOf(g) : '';
+            if (sl) ch.progs = ch.progs.map(p => (p.s <= nowMs && p.e > nowMs) ? { ...p, t: '🔴 ' + sl } : p);
+            return ch;
+        };
         for (const sp of (this.games.sports || [])) {
             const sec = [];
             for (const g of (sp.live || [])) {
                 const cid = String(g.chid || '').replace(/^cklive:/, '');
                 const c = byId.get(cid);
                 if (!c || seen.has(cid)) continue;
-                seen.add(cid); sec.push({ ch: chOf(c) });
+                seen.add(cid);
+                const row = { ch: withScore(chOf(c), g) };
+                if (favs2.size && (g.tm || []).some(t => favs2.has(t.f))) mine.push(row); else sec.push(row);
             }
             if (sec.length) {
                 rows.push({ header: `🔴 ${sp.emoji || ''} ${(sp.sport || '').toUpperCase()} — LIVE` });
                 rows.push(...sec);
             }
         }
+        if (mine.length) rows.unshift({ header: '⭐ YOUR TEAMS — LIVE' }, ...mine);
     }
     const favCh = d.channels.filter(c => favs.has(c.id));
     if (favCh.length) {
         rows.push({ header: '★ Favorites' });
         for (const c of favCh) rows.push({ ch: chOf(c) });
     }
-    let lastSec = null;
+    // every section ONCE, in the TV app's order (the server sends a mainstream block and then
+    // the full lineup, so Sports/News/Movies… used to show up twice). Upcoming leads; the two
+    // huge ones (Local, 24/7) go last. Sports switch off = no sports sections at all.
+    const o3 = this.opts || {};
+    const sportsOn = o3.sports !== false;
+    const SPORT = new Set(['Sports', 'NFL', 'NBA', 'NHL', 'MLB', 'WNBA']);
+    const by = new Map();
+    const put = (sec, row) => { if (!by.has(sec)) by.set(sec, []); by.get(sec).push(row); };
+    if (sportsOn && this.day === 0 && this.games) {
+        const seenUp = new Set(); const soon = [];
+        for (const sp of (this.games.sports || [])) for (const g of (sp.soon || [])) soon.push(g);
+        soon.sort((a, b) => a.s - b.s);
+        let n = 0;
+        for (const g of soon) {
+            const s0 = +g.s; if (!(s0 > now) || s0 - now > 36 * 3600e3 || n >= 40) continue;
+            const cid = String(g.chid || '').replace(/^cklive:/, '');
+            if (!cid || seenUp.has(cid + s0)) continue;
+            seenUp.add(cid + s0); n++;
+            const e0 = +g.e > s0 ? +g.e : s0 + 3 * 3600e3;
+            const progs = [];
+            if (s0 > this.dayStart) progs.push({ s: this.dayStart, e: s0, t: `📅 ${g.when || ''} · ${cleanName(g.ch || '')}` });
+            if (s0 < this.winEnd) progs.push({ s: s0, e: e0, t: g.t || '' });
+            put('Upcoming', { ch: { id: cid, name: g.t || cleanName(g.ch || ''), logo: g.logo || '', fav: false, progs } });
+        }
+    }
+    const have = new Set(d.channels.map(c => String(c.id)));
     for (const c of d.channels) {
         if (favs.has(c.id)) continue;
         const sec = c.section || 'More Channels';
-        if (sec !== lastSec) { lastSec = sec; rows.push({ header: sec }); }
-        rows.push({ ch: chOf(c) });
+        if (!sportsOn && SPORT.has(sec)) continue;
+        put(sec, { ch: chOf(c) });
     }
+    for (const c of (this.extra || [])) {
+        if (have.has(String(c.id)) || favs.has(c.id)) continue;
+        const ch = chOf(c);
+        if (c.section === '24/7') {
+            ch.name = ch.name.replace(/^24.7[:\s|-]*\s*/i, '') || ch.name;
+            ch.progs = [{ s: this.dayStart, e: this.winEnd, t: 'On all day' }];
+        }
+        put(c.section || 'More Channels', { ch });
+    }
+    const WANT = ['Upcoming', 'Recently Watched', 'Sports', 'NFL', 'NBA', 'NHL', 'MLB', 'WNBA', 'News', 'Entertainment',
+        'Movies', 'Kids', 'Documentary', 'Lifestyle', 'Music', 'Faith', 'Weather', 'Shopping'];
+    const LAST = ['General', 'More Channels', 'Local', '24/7'];
+    const keys = [...WANT.filter(k => by.has(k)), ...[...by.keys()].filter(k => !WANT.includes(k) && !LAST.includes(k)),
+        ...LAST.filter(k => by.has(k))];
+    for (const k of keys) { rows.push({ header: k }); rows.push(...by.get(k)); }
     this._submit(rows, keepRowIndex);
 },
 
@@ -299,6 +382,7 @@ _submit(rows, keepRowIndex) {
     for (let i = 0; i < rows.length; i++)
         this.rowY[i + 1] = this.rowY[i] + (rows[i].ch ? this.rowH + this.rowGap : this.hdrRowH);
     this.contentH = this.rowY[rows.length];
+    this._jumpBuild();
     if (keep != null) {
         const idx = rows.findIndex(r => r.ch && r.ch.id === keep);
         if (idx >= 0) this.curRow = idx;
@@ -321,6 +405,36 @@ _submit(rows, keepRowIndex) {
     }
     this.scrollY = Math.min(this.scrollY, Math.max(0, this.contentH - this._viewH()));
     this._ensureRowVisible(); this._notifyCursor(); this.invalidate();
+},
+
+_jumpBuild() {
+    const el = this.jumpEl; if (!el || !this.opts.jump) return;
+    const top = el.scrollTop;
+    el.innerHTML = '<div class="ckg2-jump-h">JUMP TO</div>';
+    if (this.opts.onSearch) {
+        const b = document.createElement('button'); b.textContent = '🔎 Search';
+        b.onclick = () => this.opts.onSearch(); el.appendChild(b);
+    }
+    const seen = new Set();
+    this.rows.forEach((r, i) => {
+        if (r.header == null) return;
+        const red = r.header.startsWith('🔴');
+        let n = r.header.replace(/^[^A-Za-z0-9]+/, '').replace(/\s*[—–-]\s*LIVE( NOW)?\s*$/i, '').trim() || r.header;
+        if (n.length > 3 && n === n.toUpperCase()) n = n.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+        if (seen.has(n.toLowerCase())) return; seen.add(n.toLowerCase());
+        const b = document.createElement('button'); b.textContent = n; if (red) b.className = 'red';
+        b.onclick = () => this.jumpTo(i);
+        el.appendChild(b);
+    });
+    el.scrollTop = top;
+},
+jumpTo(i) {
+    if (!(i >= 0 && i < this.rows.length)) return;
+    const n = this.nextChannelRow(i, 1);
+    if (n >= 0) { this.curRow = n; this.cursorChannel = this.rows[n].ch.id; this.inChannelCol = true; }
+    this.scrollY = Math.max(0, Math.min(this.rowY[i], Math.max(0, this.contentH - this._viewH())));
+    this._notifyCursor(); this.invalidate();
+    try { this.root.focus({ preventScroll: true }); } catch {}
 },
 
 favOf(c) { return c.fav !== this.favFlips.has(c.id); },

@@ -134,8 +134,11 @@ function profColor(p) {
 }
 function paintAvatar(el, p) {
     if (!el) return;
-    el.textContent = (p && p.avatar) || (p && p.name ? p.name[0].toUpperCase() : '👤');
+    el.textContent = (p && p.pic) ? '' : ((p && p.avatar) || (p && p.name ? p.name[0].toUpperCase() : '👤'));
     el.style.background = p ? profColor(p) : '#241F3D';
+    // profile PICTURE (Dec 25): an image URL (actor / show art) or a small data: photo
+    if (p && p.pic) { el.style.backgroundImage = `url("${String(p.pic).replace(/"/g, '%22')}")`; el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; }
+    else el.style.backgroundImage = '';
     el.style.borderRadius = '50%';
     el.style.display = 'inline-flex'; el.style.alignItems = 'center'; el.style.justifyContent = 'center';
 }
@@ -792,6 +795,12 @@ async function lvRenderGuide2(grid) {
             // honored at mount — the guide remounts on every Guide open, the TV's next-open rule.
             // Sections ONLY: the Live Now strips on other chips + the creator row are untouched.
             gamesUrl: PREF('guidesports', true) ? `${SERVICE}/live/${S.subKey}/games.json` : '',
+            scoreOf: g => gameScoreLine(g), favTeams: favTeamNames(),
+            // Dec 26 (TV 2.0.389 parity): sections once each, Upcoming near the top, Local + 24/7
+            // at the very end, a Jump To list with Search first, one Sports switch for all of it
+            jump: true, sports: PREF('guidesports', true),
+            extraUrl: lvRegion ? '' : `${SERVICE}/live/${S.subKey}/guidex.json`,
+            onSearch: () => { const i = document.getElementById('lv-msearch') || document.querySelector('#livetv-chips input[type=search]'); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); } },
             epgDescUrl: id => `${SERVICE}/live/${S.subKey}/epgdesc.json?ch=${encodeURIComponent(id)}`,
             accent: PREF('accent', '') || '#7B5BF5',
             onTune: (cid, name) => _lvPlayCh(cid, name, [], null),
@@ -991,6 +1000,55 @@ async function lvRenderGuide(grid) {
 // games, dont just give me more panels"): sport strips appear ONLY when that sport has a
 // live game; one compact Upcoming strip below. Data = /live/<key>/games.json.
 let lvRegion = '';
+// ⭐ FAVORITE TEAMS + LIVE SCORES (Dec 25, Android parity)
+const favTeamList = () => [];   // favorite teams retired (AJ Dec 25): every live game already shows
+const favTeamNames = () => favTeamList().map(t => t.f);
+const favInGame = g => { const f = new Set(favTeamNames()); return (g.tm || []).some(t => f.has(t.f)); };
+const gameScore = g => {
+    if (!PREF('scores', true)) return '';
+    const tm = g.tm || [];
+    if (tm.length !== 2 || tm[0].sc === '' || tm[1].sc === '' || tm[0].sc == null || tm[1].sc == null) return '';
+    return `${tm[0].a} ${tm[0].sc} – ${tm[1].a} ${tm[1].sc}`;
+};
+const gameClock = g => { const m = /^(\S+) - (.+)$/.exec((g.st || '').trim()); return m ? m[2] + ' ' + m[1] : (g.st || '').trim(); };
+const gameScoreLine = g => { const sc = gameScore(g); if (!sc) return ''; const ck = gameClock(g); return ck ? `${sc} · ${ck}` : sc; };
+function teamPicker() {
+    document.getElementById('team-ov')?.remove();
+    const ov = document.createElement('div'); ov.id = 'team-ov';
+    ov.style.cssText = 'position:fixed;inset:0;background:#000C;display:flex;align-items:center;justify-content:center;z-index:60';
+    const card = document.createElement('div'); card.className = 'prof-card';
+    card.style.cssText = 'max-width:min(920px,94vw);width:94vw;max-height:88vh;overflow:auto;text-align:left';
+    card.innerHTML = '<h3>⭐ My teams</h3><div style="opacity:.7;font-size:.85rem;margin:.2rem 0 .6rem">Pick your teams. When one is playing it goes to the top of Live TV.</div><div id="team-body">Loading teams…</div>';
+    ov.appendChild(card); ov.onclick = e => { if (e.target === ov) { ov.remove(); if (page === 'livetv') livetvPage(); else if (page === 'settings') renderSettings(); } };
+    document.body.appendChild(ov);
+    const mine = new Map(favTeamList().map(t => [t.f, t]));
+    const small = u => /a\.espncdn\.com\/i\//.test(u) ? 'https://a.espncdn.com/combiner/i?img=' + u.split('a.espncdn.com')[1] + '&w=96&h=96' : u;
+    j(`${SERVICE}/live/${S.subKey || 'x'}/teams.json`).then(d => {
+        const body = card.querySelector('#team-body'); if (!body) return;
+        if (!d?.leagues?.length) { body.textContent = "Couldn't load the team list — try again in a minute."; return; }
+        body.innerHTML = '';
+        for (const lg of d.leagues) {
+            const h = document.createElement('div'); h.style.cssText = 'font-weight:700;margin:.7rem 0 .35rem'; h.textContent = lg.lg; body.appendChild(h);
+            const grid = document.createElement('div');
+            grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:.5rem';
+            for (const t of lg.teams) {
+                const b = document.createElement('button'); b.className = 'ghost';
+                const paint = () => { const on = mine.has(t.f);
+                    b.style.cssText = `display:flex;flex-direction:column;align-items:center;gap:.15rem;padding:.5rem .3rem;border-radius:12px;border:2px solid ${on ? 'var(--accent,#7B5BF5)' : 'transparent'};background:${on ? '#3B2F66' : '#1C1832'};color:#fff;cursor:pointer`;
+                    b.innerHTML = `<img src="${small(t.logo || '')}" alt="" style="width:42px;height:42px;object-fit:contain" loading="lazy"><b style="font-size:.85rem">${t.a}</b><span style="font-size:.7rem;opacity:.75">${t.n || t.f}</span><span style="font-size:.65rem;color:#F2C14E;height:.8rem">${on ? '⭐ Picked' : ''}</span>`; };
+                paint();
+                b.onclick = () => {
+                    if (mine.has(t.f)) mine.delete(t.f);
+                    else { if (mine.size >= 12) return toast('That\'s the limit — 12 teams'); mine.set(t.f, { lg: lg.lg, a: t.a, n: t.n, f: t.f, logo: t.logo }); }
+                    SETPREF('favteams', JSON.stringify([...mine.values()])); SETPREF('favteamsts', Date.now());
+                    paint();
+                };
+                grid.appendChild(b);
+            }
+            body.appendChild(grid);
+        }
+    }).catch(() => {});
+}
 async function lvRenderBanner(el) {
     const d = await j(`${SERVICE}/live/${S.subKey}/games.json`);
     const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -1006,8 +1064,13 @@ async function lvRenderBanner(el) {
         .filter(sp => sp.live.length || sp.soon.length);
     if (!sports.length) { el.innerHTML = ''; addCreator(); return; }
     let h = '';
-    const card = (g, live) => `<div class="lvb-card${live ? ' live' : ''}" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}">
-        <div class="lvb-t">${esc(g.t)}</div><div class="lvb-m">${live ? '<span class="lvb-dot"></span>LIVE' : esc(g.when)} • ${esc(g.ch)}</div></div>`;
+    // a game in progress: the score IS the title, the clock sits where "LIVE" was
+    const card = (g, live) => { const sc = live ? gameScore(g) : '', ck = sc ? gameClock(g) : '';
+        return `<div class="lvb-card${live ? ' live' : ''}" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}">
+        <div class="lvb-t">${esc(sc || g.t)}</div><div class="lvb-m">${live ? '<span class="lvb-dot"></span>' + esc(ck || 'LIVE') : esc(g.when)} • ${esc(g.ch)}</div></div>`; };
+    const mineLive = sports.flatMap(sp => sp.live).filter(favInGame);
+    if (mineLive.length)
+        h += `<div class="lvb-strip"><div class="lvb-h" style="color:#F2C14E">⭐ Your teams — <span class="lvb-livehdr">LIVE NOW</span></div><div class="lvb-row">${mineLive.map(g => card(g, true)).join('')}</div></div>`;
     for (const sp of sports) if (sp.live.length)
         h += `<div class="lvb-strip"><div class="lvb-h">${sp.emoji} ${esc(sp.sport)} — <span class="lvb-livehdr">LIVE NOW</span></div><div class="lvb-row">${sp.live.map(g => card(g, true)).join('')}</div></div>`;
     const soon = sports.flatMap(sp => sp.soon.map(g => ({ ...g, _e: sp.emoji }))).sort((a, b) => a.s - b.s).slice(0, 25);
@@ -1020,6 +1083,40 @@ async function lvRenderBanner(el) {
 // 📅 UPCOMING view (AJ Oct 17 "its own tab"): every upcoming game across ALL sports, one
 // horizontal strip PER sport (not the banner's flattened, 25-capped mix), grouped + labelled
 // like the TV app. Times are server-formatted (ET); cards tune straight to the channel.
+// ON NOW (Dec 26, TV parity): one page of "what can I watch this second" — the creator's
+// stream first when live, games in progress with scores, what's coming up, your favorites,
+// what you watched last, then a strip per kind of channel. Sports strips obey the Sports switch.
+async function lvRenderOnNow(grid, gd) {
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    const sportsOn = PREF('guidesports', true), now = Date.now();
+    grid.innerHTML = '';
+    const cb = document.createElement('div'); grid.appendChild(cb); creatorBanner(cb);
+    const body = document.createElement('div'); grid.appendChild(body);
+    let h = '';
+    if (sportsOn && !lvRegion) {
+        const d = await j(`${SERVICE}/live/${S.subKey}/games.json`).catch(() => null);
+        if (page !== 'livetv' || lvGenre !== 'On Now') return;
+        const sports = d?.sports || [];
+        const live = sports.flatMap(sp => (sp.live || []).map(g => ({ ...g, _e: sp.emoji || '' })));
+        if (live.length) h += `<div class="lvb-strip"><div class="lvb-h"><span class="lvb-livehdr">LIVE</span> games</div><div class="lvb-row">` +
+            live.map(g => { const sc = gameScore(g), ck = sc ? gameClock(g) : '';
+                return `<div class="lvb-card live" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(sc || (g._e + ' ' + g.t))}</div><div class="lvb-m"><span class="lvb-dot"></span>${esc(ck || 'LIVE')} • ${esc(g.ch)}</div></div>`; }).join('') + `</div></div>`;
+        const soon = sports.flatMap(sp => (sp.soon || []).map(g => ({ ...g, _e: sp.emoji || '' })))
+            .filter(g => g.s - now < 12 * 3600e3).sort((a, b) => a.s - b.s).slice(0, 25);
+        if (soon.length) h += `<div class="lvb-strip"><div class="lvb-h">Coming up</div><div class="lvb-row">` +
+            soon.map(g => `<div class="lvb-card" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(g._e + ' ' + g.t)}</div><div class="lvb-m">${esc(g.when)} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
+    }
+    const chCard = c => { const p = (c.progs || []).find(p => p.s <= now && p.e > now);
+        return `<div class="lvb-card" data-ch="cklive:${esc(c.id)}" data-n="${esc(c.name)}"><div class="lvb-t">${esc(p?.t || c.name)}</div><div class="lvb-m">${esc(c.cleanName || c.name)}</div></div>`; };
+    const strip = (title, list) => { if (list.length) h += `<div class="lvb-strip"><div class="lvb-h">${esc(title)}</div><div class="lvb-row">${list.slice(0, 24).map(chCard).join('')}</div></div>`; };
+    strip('★ Favorites', gd?.favChannels || []);
+    const chans = gd?.channels || [];
+    strip('Recently watched', chans.filter(c => c.section === 'Recently Watched'));
+    for (const sec of [...(sportsOn ? ['Sports'] : []), 'News', 'Movies', 'Entertainment', 'Kids', 'Documentary', 'Lifestyle', 'Music'])
+        strip(sec + ' on now', chans.filter(c => c.section === sec && (c.progs || []).some(p => p.s <= now && p.e > now)));
+    body.innerHTML = h || '<div class="lv-loading">Nothing on right now — open the Guide.</div>';
+    body.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
+}
 async function lvRenderUpcoming(grid) {
     grid.innerHTML = '<div class="lv-loading">Loading upcoming games…</div>';
     const d = await j(`${SERVICE}/live/${S.subKey}/games.json`);
@@ -1203,7 +1300,8 @@ async function livetvPage() {
     if (banner) {
         // guidev2 carries the 🔴 live-game sections INSIDE the grid — the old Live Now strips
         // on top doubled them (AJ Nov 14 "live now is still at the top"). Other chips keep them.
-        if (lvGenre === 'Guide' && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2) banner.innerHTML = '';
+        if ((lvGenre === 'Guide' && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2) || lvGenre === 'On Now') banner.innerHTML = '';
+        else if (!PREF('guidesports', true)) { banner.innerHTML = ''; const cb = document.createElement('div'); banner.appendChild(cb); creatorBanner(cb); }
         else lvRenderBanner(banner);   // async, fills in when ready
     }
     grid.innerHTML = '<div class="lv-loading">Loading…</div>';
@@ -1231,7 +1329,14 @@ async function livetvPage() {
     // 📅 Upcoming (AJ Oct 17): its own chip — every upcoming game across ALL sports, grouped
     // by sport, in ET — from the same games.json the Live Now banner uses. US region only.
     const MULTIVIEW = '⊞MULTIVIEW ';   // sentinel: special launcher, not a genre value
-    const genres = ['Guide', MULTIVIEW, ...(lvRegion ? [] : ['📅 Upcoming']), ...secs,
+    const MYTEAMS = '⭐ My Teams';
+    // Dec 26 (TV 2.0.389 parity): On Now · Guide lead; no Multiview chip (it's the ⊞ button in
+    // the player); the Sports switch in Settings takes Upcoming + every sports tab with it.
+    const sportsOn = PREF('guidesports', true);
+    const SPORT_SECS = ['Sports', 'NFL', 'NBA', 'MLB', 'NHL', 'WNBA'];
+    const secsShown = sportsOn ? secs : secs.filter(x => !SPORT_SECS.includes(x));
+    if (!sportsOn && (lvGenre === '📅 Upcoming' || SPORT_SECS.includes(lvGenre))) lvGenre = 'Guide';
+    const genres = ['On Now', 'Guide', ...(lvRegion || !sportsOn ? [] : ['📅 Upcoming']), ...secsShown,
         '★ Favorites', ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
     chips.innerHTML = '';
     for (const g of genres) {
@@ -1244,6 +1349,10 @@ async function livetvPage() {
             b.onclick = () => { if (window._ckMvHost) return window._ckMvHost(); lvMultiview('', '', ''); };
             chips.appendChild(b);
             continue;
+        }
+        if (g === MYTEAMS) {   // a launcher like Multiview, not a category
+            b.className = 'lv-chip'; b.textContent = g; b.onclick = () => teamPicker();
+            chips.appendChild(b); continue;
         }
         b.className = 'lv-chip' + (g === lvGenre ? ' on' : '');
         b.textContent = g;
@@ -1287,6 +1396,7 @@ async function livetvPage() {
         return lvRenderGuide(grid);
     }
     if (lvGenre === '📅 Upcoming') return lvRenderUpcoming(grid);
+    if (lvGenre === 'On Now') return lvRenderOnNow(grid, gd);
     const now = Date.now();
     if (lvGenre === '★ Favorites') {
         // full channel objects ride in guide.json favChannels — region-independent
@@ -1308,11 +1418,27 @@ async function livetvPage() {
         // then everyone else by name — so the games people want are the first thing they see.
         if (['Sports', 'NFL', 'NBA', 'MLB', 'NHL', 'WNBA'].includes(lvGenre)) {
             const MAIN = /\b(espn\d?|fox ?sports ?\d?|fs\d|nbc ?sports?|cbs ?sports?|\babc\b|\btnt\b|\btbs\b|nfl network|nba tv|mlb network|nhl network|\bbtn\b|sec network|acc ?network|golf channel)\b/i;
-            const liveNow = c => c.progs?.some(p => p.s <= now && p.e > now
-                && /\bvs\.?\b|\s@\s|\bat\b|\blive\b/i.test(p.t || ''));
-            const rank = c => (liveNow(c) ? 0 : 2) + (MAIN.test(c.cleanName || c.name || '') ? 0 : 1);
-            chans = chans.slice().sort((a, b) => rank(a) - rank(b)
-                || String(a.cleanName || a.name).localeCompare(String(b.cleanName || b.name)));
+            // Dec 25 (AJ "what's live now should go to the top… both sides… the big networks"):
+            // "live" now comes from the server's lv flag — the old title guess ("vs", "@")
+            // also matched every "Next: A @ B" row, so nothing really floated. A league chip
+            // also pulls in other channels carrying that league's live game (ESPN during an
+            // NBA game); Sports pulls in every live game. Both team feeds sit together, then
+            // the networks, then the rest in the server's order (soonest game first).
+            const nm = c => c.cleanName || c.name || '';
+            const lvOf = c => c.lv === 1;
+            const gk = c => { const p = c.progs?.find(p => p.s <= now && p.e > now); return String(p?.t || '').replace(/^[^A-Za-z0-9]+/, ''); };
+            const isTeam = c => /^(NFL|NBA|MLB|NHL|WNBA):/i.test(nm(c));
+            const pulled = gd.channels.filter(c => lvOf(c) && c.section !== lvGenre && c.section !== 'Recently Watched'
+                && (lvGenre === 'Sports' || c.lg === lvGenre));
+            const seenId = new Set();
+            const all = [...pulled, ...chans].filter(c => !seenId.has(c.id) && seenId.add(c.id));
+            const idx = new Map(all.map((c, i) => [c.id, i]));
+            const liveL = all.filter(lvOf), rest = all.filter(c => !lvOf(c));
+            const gOrder = []; for (const c of liveL) { const k = gk(c); if (!gOrder.includes(k)) gOrder.push(k); }
+            liveL.sort((x, y) => gOrder.indexOf(gk(x)) - gOrder.indexOf(gk(y))
+                || (isTeam(x) ? 0 : 1) - (isTeam(y) ? 0 : 1) || idx.get(x.id) - idx.get(y.id));
+            if (lvGenre === 'Sports') rest.sort((x, y) => (MAIN.test(nm(x)) ? 0 : 1) - (MAIN.test(nm(y)) ? 0 : 1) || idx.get(x.id) - idx.get(y.id));
+            chans = [...liveL, ...rest];
         }
         const guideList = chans.map(c => ({ id: 'cklive:' + c.id, name: c.name, now: (c.progs.find(p => p.s <= now && p.e > now) || {}).t || '' }));
         grid.innerHTML = chans.length ? '' : '<div class="lv-loading">Nothing here right now.</div>';
@@ -1402,6 +1528,8 @@ let navSeq = 0, navAt = 0, navDepth = 0, navPopping = false;
 const navScroll = {};
 const NAV_LISTS = ['home', 'search', 'discover', 'library', 'downloads', 'livetv', 'settings'];
 function nav(which) {
+    // KIDS profile: Home (the Kids page), a title and its episodes — nothing else exists
+    if (kidProfile() && !['home', 'detail', 'episode'].includes(which)) which = 'home';
     const sc = $('content'), from = page;
     if (sc && NAV_LISTS.includes(from) && from !== which) navScroll[from] = sc.scrollTop;
     navSeq++; navAt = Date.now();
@@ -1414,7 +1542,7 @@ function nav(which) {
     document.querySelectorAll('.rail-item.nav').forEach(n => n.classList.toggle('on', n.dataset.nav === which));
     for (const v of ['home', 'search', 'discover', 'library', 'downloads', 'livetv', 'settings', 'detail', 'person', 'episode'])
         $('view-' + v)?.classList.toggle('hidden', v !== which);
-    if (which === 'livetv') livetvPage();
+    if (which === 'livetv') { if (from !== 'livetv' && !['detail', 'episode'].includes(from)) lvGenre = 'Guide'; livetvPage(); }
     // focus the box only when arriving from a tab, not when coming Back to results (that
     // scrolled the list to the top and popped the phone keyboard)
     if (which === 'search' && !['detail', 'episode', 'person'].includes(from)) setTimeout(() => $('search').focus({ preventScroll: true }), 50);
@@ -1602,6 +1730,7 @@ function openSheet(title, items) {
     document.body.appendChild(ov);
 }
 function addRow(label, items, opts, holder) {
+    if (kidProfile()) items = (items || []).filter(kidAllowed);   // Kids: only cleared titles ever show
     if (!items?.length) return;
     const rows = holder || document.querySelector('#view-home .rows');
     if (label) { const l = document.createElement('div'); l.className = 'row-label'; l.textContent = label; rows.appendChild(l); }
@@ -1923,6 +2052,7 @@ function ckBg(u) {
 const _heroBgCache = new Map();   // id → backdrop url, so flips don't re-fetch meta
 async function hero(st) {
     const h = $('hero');
+    if (kidProfile()) { h.classList.add('hidden'); return; }
     const items = cwSorted(st).slice(0, 7);   // SORTED, same 7-slide cap as the TV pager
     const heroKey = items.length ? items.map(x => x.id).join('|') + '|' + (cwChip(st, items[0]) || '') : 'trend';
     if (heroKey === lastHeroKey && h.childElementCount) return;   // quiet sync: no repaint when nothing changed
@@ -2124,11 +2254,145 @@ function openCreatorPlayer(j) {
     ov.querySelector('.cp-chat').onclick = (e) => { chat = !chat; e.target.classList.toggle('on', chat); ifr.src = src(); };
 }
 
+// ───────────── 🧒 KIDS PROFILES (Dec 25, Android parity) ─────────────
+// A Kids profile gets ONE page built only from kid-rated lists (movies G/PG, shows from the
+// Kids category). The optional PIN is asked when LEAVING the profile; "Forgot PIN?" takes the
+// account password.
+const curProfile = () => (S.state?.profiles || []).find(p => p.id === S.pid);
+const kidProfile = () => !S.guest && !!curProfile()?.kid;
+const kidAllowed = t => !!t && (t.kid === true ||
+    [...(pstate().continue || []), ...(pstate().watchlist || [])].some(x => x.id && x.id === t.id));
+const kidLock = () => {
+    const id = localStorage.getItem('ck-kidlock') || ''; if (!id) return null;
+    const p = (S.state?.profiles || []).find(x => x.id === id);
+    if (!p || !p.kid || !p.pin) { localStorage.removeItem('ck-kidlock'); return null; }   // deleted / un-kidded / PIN removed → free
+    return p;
+};
+function kidPaint() { document.body.classList.toggle('kidmode', kidProfile());
+    if (kidProfile() && curProfile().pin) { try { localStorage.setItem('ck-kidlock', S.pid); } catch {} }
+    if (!document.getElementById('kid-css')) { const st = document.createElement('style'); st.id = 'kid-css';
+        st.textContent = '.kidmode .rail-item.nav:not([data-nav="home"]){display:none!important}.kidmode #hero{display:none!important}'; document.head.appendChild(st); } }
+/** run fn — after the PIN when this browser is locked into a Kids profile and fn leaves it */
+function kidGate(targetPid, fn) {
+    const kp = kidLock();
+    if (!kp || targetPid === kp.id) return fn();
+    const ov = document.createElement('div'); ov.className = 'ck-ask';
+    const card = document.createElement('div'); card.className = 'ck-ask-card';
+    const pinView = () => {
+        card.innerHTML = `<h3>Enter the PIN</h3><p>${kp.name.replace(/</g, '&lt;')} is a Kids profile. Its PIN is needed to leave it.</p>`;
+        const inp = document.createElement('input'); inp.inputMode = 'numeric'; inp.maxLength = 4; inp.placeholder = 'PIN'; inp.autocomplete = 'off';
+        const msg = document.createElement('p'); msg.style.color = '#E2574C'; msg.style.minHeight = '1.2em';
+        const go = () => { if (inp.value.trim() === String(kp.pin)) { localStorage.removeItem('ck-kidlock'); ov.remove(); fn(); }
+            else { msg.textContent = "That's not the PIN — try again"; inp.value = ''; inp.focus(); } };
+        inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+        const btns = document.createElement('div'); btns.className = 'ck-ask-btns';
+        const no = document.createElement('button'); no.className = 'ghost'; no.textContent = 'Cancel'; no.onclick = () => ov.remove();
+        const fg = document.createElement('button'); fg.className = 'ghost'; fg.textContent = 'Forgot PIN?'; fg.onclick = forgotView;
+        const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = 'Unlock'; ok.onclick = go;
+        btns.append(no, fg, ok); card.append(inp, msg, btns); setTimeout(() => inp.focus(), 30);
+    };
+    const forgotView = () => {
+        card.innerHTML = `<h3>Forgot the PIN?</h3><p>Type the password for ${String(S.email).replace(/</g, '&lt;')} and the PIN comes off ${kp.name.replace(/</g, '&lt;')}'s profile.</p>`;
+        const inp = document.createElement('input'); inp.type = 'password'; inp.placeholder = 'Account password';
+        const msg = document.createElement('p'); msg.style.color = '#E2574C'; msg.style.minHeight = '1.2em';
+        const go = async () => {
+            if (!inp.value) return;
+            const r = await j(`${SERVICE}/tvapp/auth`, { method: 'POST', body: { email: S.email, password: inp.value, mode: 'signin', appVer: APPVER() } }).catch(() => null);
+            if (!r) { msg.textContent = "Couldn't check that right now — try again"; return; }
+            if (!r.ok) { msg.textContent = "That's not the account password"; inp.value = ''; return; }
+            if (r.token) { S.token = r.token; try { localStorage.setItem('ck', JSON.stringify({ email: S.email, token: S.token })); } catch {} }
+            kp.pin = ''; kp.mt = Date.now(); localStorage.removeItem('ck-kidlock'); pushAccount();
+            ov.remove(); toast(`PIN removed from ${kp.name}'s profile`); fn();
+        };
+        inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+        const btns = document.createElement('div'); btns.className = 'ck-ask-btns';
+        const no = document.createElement('button'); no.className = 'ghost'; no.textContent = '‹ Back'; no.onclick = pinView;
+        const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = 'Remove PIN'; ok.onclick = go;
+        btns.append(no, ok); card.append(inp, msg, btns); setTimeout(() => inp.focus(), 30);
+    };
+    pinView(); ov.appendChild(card); document.body.appendChild(ov);
+}
+const KID_MOVIE = 'certification_country=US&certification.gte=G&certification.lte=PG&include_adult=false';
+const KID_TV = 'discover/tv?with_genres=10762&with_original_language=en';
+const KID_ROWS = [
+    ['Popular Kids Movies', 'movie', `discover/movie?with_genres=10751&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Kids Shows', 'tv', `${KID_TV}&sort_by=popularity.desc`],
+    ['Animated Movies', 'movie', `discover/movie?with_genres=16&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Disney', 'movie', `discover/movie?with_companies=2&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Pixar', 'movie', `discover/movie?with_companies=3&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Nickelodeon', 'tv', `${KID_TV}&with_networks=13&sort_by=popularity.desc`],
+    ['DreamWorks', 'movie', `discover/movie?with_companies=521&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Disney Channel & Disney Junior', 'tv', `${KID_TV}&with_networks=54|281&sort_by=popularity.desc`],
+    ['Family Adventures', 'movie', `discover/movie?with_genres=12,10751&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Cartoon Network', 'tv', `${KID_TV}&with_networks=56&sort_by=popularity.desc`],
+    ['Funny Movies', 'movie', `discover/movie?with_genres=35,10751&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['Top Rated Kids Shows', 'tv', `${KID_TV}&sort_by=vote_average.desc&vote_count.gte=80`],
+    ['Magic & Fantasy', 'movie', `discover/movie?with_genres=14,10751&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['For Little Ones', 'movie', 'discover/movie?with_genres=16&sort_by=popularity.desc&certification_country=US&certification=G&include_adult=false'],
+    ['PBS Kids', 'tv', `${KID_TV}&with_networks=14&sort_by=popularity.desc`],
+    ['Sing-Alongs & Musicals', 'movie', `discover/movie?with_genres=10402&sort_by=popularity.desc&${KID_MOVIE}`],
+    ['All-Time Favorites', 'movie', `discover/movie?with_genres=10751&sort_by=vote_count.desc&${KID_MOVIE}`],
+    ['Classic Cartoons', 'tv', `${KID_TV}&first_air_date.lte=2005-12-31&sort_by=vote_count.desc`],
+    ['New Kids Movies', 'movie', `discover/movie?with_genres=10751&sort_by=primary_release_date.desc&vote_count.gte=40&${KID_MOVIE}`],
+];
+/** kid search: every hit must PROVE a kid rating (movies G/PG, shows TV-Y…TV-PG); none on file = hidden */
+async function kidsSearch(q) {
+    const T = 'https://api.themoviedb.org/3', k = `api_key=${TMDB}`;
+    const hits = async kind => ((await j(`${T}/search/${kind}?query=${encodeURIComponent(q)}&include_adult=false&${k}`))?.results || []).slice(0, 12);
+    const [mv, tv] = await Promise.all([hits('movie'), hits('tv')]);
+    const okM = await Promise.all(mv.map(async r => { const d = await j(`${T}/movie/${r.id}/release_dates?${k}`).catch(() => null);
+        const c = ((d?.results || []).find(x => x.iso_3166_1 === 'US')?.release_dates || []).map(x => x.certification).filter(Boolean);
+        return c.length && c.every(x => x === 'G' || x === 'PG') ? r : null; }));
+    const okT = await Promise.all(tv.map(async r => { const d = await j(`${T}/tv/${r.id}/content_ratings?${k}`).catch(() => null);
+        const c = (d?.results || []).find(x => x.iso_3166_1 === 'US')?.rating || '';
+        return ['TV-Y', 'TV-Y7', 'TV-Y7-FV', 'TV-G', 'TV-PG'].includes(c) ? r : null; }));
+    const mk = (r, kind) => ({ tmdb: r.id, type: kind === 'tv' ? 'series' : 'movie', name: r.title || r.name, poster: IMG(r.poster_path), backdrop: IMG(r.backdrop_path, 1280), kid: true });
+    const m = okM.filter(Boolean).map(r => mk(r, 'movie')), t = okT.filter(Boolean).map(r => mk(r, 'tv')), out = [];
+    for (let i = 0; i < Math.max(m.length, t.length); i++) { if (m[i]) out.push(m[i]); if (t[i]) out.push(t[i]); }
+    return out.filter(x => x.poster);
+}
+async function kidsHome(rows) {
+    const pid = S.pid, pr = curProfile();
+    $('hero')?.classList.add('hidden');
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;gap:.8rem;padding:1rem 1rem .4rem;flex-wrap:wrap';
+    head.innerHTML = `<div style="font-size:1.5rem;font-weight:800;flex:1;min-width:8rem">${(pr?.avatar || '🧒')} ${String(pr?.name || 'Kids').replace(/</g, '&lt;')}</div>`;
+    const sin = document.createElement('input'); sin.type = 'search'; sin.placeholder = "🔎 Search kids' movies and shows";
+    sin.style.cssText = 'background:#1c1c22;border:1px solid #3a3a44;border-radius:16px;padding:8px 14px;color:#fff;min-width:240px;font-size:14px;outline:none';
+    const sw = document.createElement('button'); sw.className = 'ghost'; sw.textContent = 'Switch profile'; sw.onclick = () => profileManager();
+    head.append(sin, sw); rows.appendChild(head);
+    const results = document.createElement('div'); rows.appendChild(results);
+    sin.oninput = () => { clearTimeout(sin._t); sin._t = setTimeout(async () => {
+        const q = sin.value.trim(); results.innerHTML = '';
+        if (q.length < 2) return;
+        results.innerHTML = '<div class="row-label">Searching…</div>';
+        const items = await kidsSearch(q).catch(() => []);
+        if (sin.value.trim() !== q) return;
+        results.innerHTML = '';
+        if (items.length) addRow('Results', items, {}, results);
+        else results.innerHTML = `<div class="row-label">Nothing for kids matched "${q.replace(/</g, '&lt;')}".</div>`;
+    }, 450); };
+    cwHolderEl = document.createElement('div'); rows.appendChild(cwHolderEl);
+    paintContinueRow();
+    const holders = KID_ROWS.map(() => { const h = document.createElement('div'); rows.appendChild(h); return h; });
+    // fetched together, laid out top to bottom, so a title never shows twice
+    const lists = KID_ROWS.map(([, kind, path]) => tmdbRow(kind, path, 3).catch(() => []));
+    const seen = new Set();
+    for (let i = 0; i < KID_ROWS.length; i++) {
+        const all = (await lists[i]).filter(t => t.poster);
+        if (S.pid !== pid || !holders[i].isConnected) return;
+        const fresh = all.filter(t => { const key = t.type + t.tmdb; if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 40);
+        fresh.forEach(t => { t.kid = true; });
+        if (fresh.length >= 5) addRow(KID_ROWS[i][0], fresh, {}, holders[i]);
+    }
+}
 async function home() {
     const rows = document.querySelector('#view-home .rows');
     rows.innerHTML = '';
     lastHeroKey = '';
     const st = pstate();
+    kidPaint();
+    if (kidProfile()) return kidsHome(rows);
     hero(st);
     // 🔴 creator-live banner at the TOP (only when AJ is streaming) — same as the TV app
     const creatorHolder = document.createElement('div'); rows.appendChild(creatorHolder);
@@ -2425,6 +2689,7 @@ let cur = null;
 let detailBackTo = 'home';   // where ‹ Back on a detail page returns to (AJ Sep 26: from
                              // search it went Home instead of back to the results)
 async function detail(t) {
+    if (kidProfile() && !kidAllowed(t)) return toast("That one isn't on a Kids profile");
     const mySeq = navSeq;
     const imdb = await resolveImdb(t);
     if (!imdb) return;
@@ -3669,15 +3934,20 @@ function profileManager() {
         for (const p of profs) {
             const row = document.createElement('div'); row.className = 'prof-row';
             const use = document.createElement('button'); use.className = (p.id === S.pid ? 'primary' : 'ghost') + ' pr-name';
-            use.textContent = (p.avatar || '👤') + '  ' + p.name;
-            use.onclick = () => { switchProfile(p); ov.remove(); };
+            use.textContent = (p.pic ? '' : (p.avatar || '👤') + '  ') + p.name + (p.kid ? (p.pin ? '  · KIDS 🔒' : '  · KIDS') : '');
+            if (p.pic) { const im = document.createElement('span');
+                im.style.cssText = 'display:inline-block;width:1.7rem;height:1.7rem;border-radius:50%;vertical-align:middle;margin-right:.55rem;background-size:cover;background-position:center';
+                im.style.backgroundImage = `url("${String(p.pic).replace(/"/g, '%22')}")`; use.prepend(im); }
+            use.onclick = () => kidGate(p.id, () => {
+                if (p.kid && p.pin) localStorage.setItem('ck-kidlock', p.id); else localStorage.removeItem('ck-kidlock');
+                switchProfile(p); ov.remove(); if (page !== 'home') nav('home'); });
             const ed = document.createElement('button'); ed.className = 'ghost small'; ed.textContent = '✎';
-            ed.title = 'Edit'; ed.onclick = () => editView(p);
+            ed.title = 'Edit'; ed.onclick = () => kidGate(null, () => editView(p));
             row.append(use, ed);
             if (profs.length > 1) {
                 const del = document.createElement('button'); del.className = 'ghost small'; del.textContent = '🗑';
                 del.title = 'Delete profile';
-                del.onclick = async () => {
+                del.onclick = () => kidGate(null, async () => {
                     if (!(await ckAsk(`Delete profile "${p.name}"?`, 'Its watch history goes with it.', 'Delete', true))) return;
                     S.state.profiles = profs.filter(x => x.id !== p.id);
                     if (S.state.states) delete S.state.states[p.id];
@@ -3685,26 +3955,120 @@ function profileManager() {
                     S.state.profilesRemoved = { ...(S.state.profilesRemoved || {}), [p.id]: Date.now() };
                     if (S.pid === p.id) switchProfile(S.state.profiles[0]);
                     pushAccount(); listView();
-                };
+                });
                 row.appendChild(del);
             }
             card.appendChild(row);
         }
         if (profs.length < 5) {
             const add = document.createElement('button'); add.className = 'ghost'; add.textContent = '+ Add profile';
-            add.onclick = () => editView(null);
+            add.onclick = () => kidGate(null, () => editView(null));
             card.appendChild(add);
         }
     };
     const editView = (p) => {
-        let avatar = p?.avatar || '👤';
-        let color = p?.color || '';
+        // no emoji / color pickers any more (AJ Dec 25): a new profile gets its first letter on
+        // an automatic color until a picture is chosen. Existing emoji profiles keep theirs.
+        const _pal = CK_CAT.COLOR_CHOICES;
+        let avatar = p?.avatar || '';
+        let color = p?.color || _pal[((S.state.profiles || []).length) % _pal.length];
+        let pic = p?.pic || '';
         card.innerHTML = `<h3>${p ? 'Edit profile' : 'New profile'}</h3>`;
         const nameIn = document.createElement('input'); nameIn.placeholder = 'Name'; nameIn.value = p?.name || '';
-        const picks = document.createElement('div'); picks.className = 'avatar-pick';
+        // ── the picture: live preview + your own photo + faces / shows / movies + emoji (Dec 25) ──
+        const prev = document.createElement('div');
+        prev.style.cssText = 'width:5.5rem;height:5.5rem;font-size:2.6rem;margin:.7rem auto .5rem;flex:none';
+        const paintPrev = () => paintAvatar(prev, { id: p?.id || 'new', name: nameIn.value, avatar, color, pic });
+        nameIn.addEventListener('input', () => { if (/^[A-Za-z0-9]?$/.test(avatar)) { avatar = ([...nameIn.value.trim()][0] || '').toUpperCase(); paintPrev(); } });
+        const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/*'; file.style.display = 'none';
+        file.onchange = () => {
+            const f = file.files && file.files[0]; if (!f) return;
+            const img = new Image();
+            img.onload = () => {   // centered square, 160px, JPEG — ~8 KB, rides inside the synced profile
+                const side = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = 160;
+                c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
+                pic = c.toDataURL('image/jpeg', 0.74); URL.revokeObjectURL(img.src); paintPrev();
+            };
+            img.onerror = () => toast("Couldn't read that photo — try another one");
+            img.src = URL.createObjectURL(f);
+        };
+        const upBtn = document.createElement('button'); upBtn.className = 'ghost'; upBtn.textContent = '📷 Upload a photo';
+        upBtn.onclick = () => file.click();
+        const artBtn = document.createElement('button'); artBtn.className = 'ghost'; artBtn.textContent = '🎬 Pick a face, show or movie';
+        const art = document.createElement('div'); art.style.cssText = 'display:none;max-height:22rem;overflow-y:auto;text-align:left;margin:.3rem 0';
+        const artRow = (title) => {
+            const w = document.createElement('div'); w.style.display = 'none';
+            const h = document.createElement('div'); h.textContent = title; h.style.cssText = 'font-weight:700;font-size:.85rem;margin:.6rem 0 .3rem';
+            const st = document.createElement('div'); st.style.cssText = 'display:flex;gap:.5rem;overflow-x:auto;padding-bottom:.3rem';
+            w.append(h, st); art.appendChild(w);
+            return (items) => {
+                st.innerHTML = ''; w.style.display = items.length ? '' : 'none';
+                for (const it of items.slice(0, 40)) {
+                    const b = document.createElement('button'); b.title = it.n;
+                    b.style.cssText = 'flex:none;width:3.6rem;height:3.6rem;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer;background:#2C2649 center/cover';
+                    b.style.backgroundImage = `url("${it.u}")`;
+                    b.onclick = () => { pic = it.u; paintPrev(); [...art.querySelectorAll('button')].forEach(x => x.style.borderColor = 'transparent'); b.style.borderColor = '#fff'; };
+                    st.appendChild(b);
+                }
+            };
+        };
+        const artGet = async (path) => {
+            try {
+                const d = await j(`https://api.themoviedb.org/3/${path}${path.includes('?') ? '&' : '?'}api_key=${TMDB}&language=en-US`);
+                return (d.results || []).filter(r => !r.adult && (r.profile_path || r.poster_path))
+                    .map(r => ({ n: r.name || r.title || '', u: 'https://image.tmdb.org/t/p/w185' + (r.profile_path || r.poster_path) }));
+            } catch { return []; }
+        };
+        const artQ = document.createElement('input'); artQ.placeholder = 'Search a character, show, movie or person — then press Enter';
+        art.appendChild(artQ);
+        const artChars = artRow('Characters');
+        const artRes = artRow('Shows, movies & people');
+        // characters by name ("Jack Sparrow", "Goku") — TMDB can't search those, Wikipedia can
+        const charGet = async (q) => {
+            // fan-wiki portraits first (through our server — that search has no browser access)
+            try {
+                const f = await j(`${SERVICE}/tvapp/charart?q=${encodeURIComponent(q)}`);
+                if ((f?.items || []).length >= 4) return f.items.map(x => ({ n: x.n, u: x.img }));
+            } catch { }
+            try {
+                const d = await j('https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=12&prop=pageimages&piprop=thumbnail&pithumbsize=300&pilicense=any&format=json&origin=*&gsrsearch=' + encodeURIComponent(q));
+                return Object.values(d?.query?.pages || {}).sort((a, b) => (a.index || 99) - (b.index || 99))
+                    .filter(p => p.thumbnail?.source && !/\.svg\.png/i.test(p.thumbnail.source) && !/^List of/.test(p.title))
+                    .map(p => ({ n: p.title.split(' (')[0], u: p.thumbnail.source.split('?')[0] }));
+            } catch { return []; }
+        };
+        artQ.onkeydown = async (e) => {
+            const q = artQ.value.trim(); if (e.key !== 'Enter' || q.length < 2) return;
+            const [a, b] = await Promise.all([charGet(q), artGet('search/multi?include_adult=false&query=' + encodeURIComponent(q))]);
+            artChars(a); artRes(b); if (!a.length && !b.length) toast(`Nothing found for "${q}"`);
+        };
+        let artLoaded = false;
+        artBtn.onclick = () => {
+            art.style.display = art.style.display === 'none' ? '' : 'none';
+            if (artLoaded) return; artLoaded = true;
+            for (const [t, path] of [
+                ['Popular faces', 'person/popular'],
+                ['Shows', 'trending/tv/week'],
+                ['Movies', 'trending/movie/week'],
+                ['Anime', 'discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_count.desc'],
+                ['Anime movies', 'discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_count.desc'],
+                ['Superheroes', 'discover/movie?with_keywords=9715&sort_by=popularity.desc'],
+                ['Cartoons', 'discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc'],
+                ['Kids & family', 'discover/tv?with_genres=10762&sort_by=popularity.desc&with_original_language=en'],
+                ['Animated movies', 'discover/movie?with_genres=16&sort_by=popularity.desc&with_original_language=en&certification_country=US&certification.lte=PG'],
+                ['Comedy', 'discover/tv?with_genres=35&with_original_language=en&sort_by=vote_count.desc'],
+                ['Sci-fi & fantasy', 'discover/tv?with_genres=10765&with_original_language=en&sort_by=vote_count.desc'],
+                ['Action', 'discover/movie?with_genres=28&sort_by=vote_count.desc'],
+                ['Horror', 'discover/movie?with_genres=27&sort_by=vote_count.desc&with_original_language=en'],
+                ['Classics', 'discover/movie?primary_release_date.lte=1999-12-31&sort_by=vote_count.desc'],
+                ['Reality', 'discover/tv?with_genres=10764&with_original_language=en&sort_by=popularity.desc']]) {
+                const fill = artRow(t); artGet(path).then(fill);
+            }
+        };
+        const picks = document.createElement('div'); picks.className = 'avatar-pick'; picks.style.cssText = 'max-height:9rem;overflow-y:auto';
         for (const a of AVATARS) {
-            const b = document.createElement('button'); b.textContent = a; b.className = a === avatar ? 'on' : '';
-            b.onclick = () => { avatar = a; [...picks.children].forEach(c => c.classList.toggle('on', c.textContent === a)); };
+            const b = document.createElement('button'); b.textContent = a; b.className = (!pic && a === avatar) ? 'on' : '';
+            b.onclick = () => { avatar = a; pic = ''; paintPrev(); [...picks.children].forEach(c => c.classList.toggle('on', c.textContent === a)); };
             picks.appendChild(b);
         }
         // background-color swatches (parity with the TV app's avatar colors)
@@ -3712,18 +4076,32 @@ function profileManager() {
         for (const c of CK_CAT.COLOR_CHOICES) {
             const b = document.createElement('button'); b.style.background = c;
             b.className = c === color ? 'on' : '';
-            b.onclick = () => { color = c; [...cpicks.children].forEach((el, i) => el.classList.toggle('on', CK_CAT.COLOR_CHOICES[i] === color)); };
+            b.onclick = () => { color = c; paintPrev(); [...cpicks.children].forEach((el, i) => el.classList.toggle('on', CK_CAT.COLOR_CHOICES[i] === color)); };
             cpicks.appendChild(b);
         }
+        // 🧒 Kids switch + optional PIN (Android parity)
+        let kid = !!p?.kid;
+        const kidBtn = document.createElement('button'); kidBtn.className = 'ghost';
+        const pinIn = document.createElement('input'); pinIn.inputMode = 'numeric'; pinIn.maxLength = 4;
+        pinIn.placeholder = 'PIN — 4 numbers (optional)'; pinIn.value = p?.pin || '';
+        const kidNote = document.createElement('div'); kidNote.style.cssText = 'font-size:.75rem;opacity:.7;margin:.2rem 0';
+        kidNote.textContent = "Only G and PG movies and kids' shows. Add a PIN if you want one to be needed to leave this profile; leave it empty for no PIN.";
+        const kidPaintBtn = () => { kidBtn.textContent = '🧒 Kids profile: ' + (kid ? 'On' : 'Off'); pinIn.style.display = kidNote.style.display = kid ? '' : 'none'; };
+        kidBtn.onclick = () => { kid = !kid; kidPaintBtn(); }; kidPaintBtn();
         const save = document.createElement('button'); save.className = 'primary'; save.textContent = 'Save';
         save.onclick = () => {
             const name = nameIn.value.trim(); if (!name) return;
+            if (!p || [...(p.avatar || '')].length <= 1 && /^[A-Za-z0-9]?$/.test(p.avatar || '')) avatar = [...name][0].toUpperCase();
+            const pin = kid ? pinIn.value.trim() : '';
+            if (pin && !/^\d{4}$/.test(pin)) return toast('The PIN needs 4 numbers — or leave it empty for no PIN');
             S.state.profiles = S.state.profiles || [];
             // mt = edit stamp: server + apps keep the NEWEST edit on merge, so a stale
             // device can't revert this change (Sep 17)
-            if (p) { p.name = name; p.avatar = avatar; p.color = color; p.mt = Date.now(); if (p.id === S.pid) switchProfile(p); }
+            if (p) { p.name = name; p.avatar = avatar; p.color = color; p.kid = kid; p.pin = pin; p.pic = pic; p.mt = Date.now();
+                if (localStorage.getItem('ck-kidlock') === p.id && !(kid && pin)) localStorage.removeItem('ck-kidlock');
+                if (p.id === S.pid) switchProfile(p); }
             else {
-                const np = { id: 'p' + Date.now().toString(36), name, avatar, color, mt: Date.now() };
+                const np = { id: 'p' + Date.now().toString(36), name, avatar, color, mt: Date.now(), kid, pin, pic };
                 S.state.profiles.push(np);
                 S.state.states = S.state.states || {};
                 S.state.states[np.id] = {};
@@ -3732,7 +4110,8 @@ function profileManager() {
         };
         const back = document.createElement('button'); back.className = 'ghost'; back.textContent = '‹ Back';
         back.onclick = listView;
-        card.append(nameIn, picks, cpicks, save, back);
+        paintPrev();
+        card.append(nameIn, prev, upBtn, file, artBtn, art, kidBtn, kidNote, pinIn, save, back);
         editing = true;
     };
     let editing = false;
@@ -3797,7 +4176,9 @@ const PREF_MAP = { autonext: 'autoplayNext', subscale: 'subScale', blur: 'blurUn
                    hidewatched: 'hideWatched', landingtab: 'landingTab', notifnew: 'notifNewEps',
                    // Home Top 10 row + guide 🔴 sports sections (TV parity, AJ Nov 15) — the
                    // SAME synced names the Android app reads, so a flip follows you across devices
-                   top10: 'top10Row', guidesports: 'guideSports' };
+                   top10: 'top10Row', guidesports: 'guideSports',
+                   // live scores + favorite teams (Dec 25) — same synced names as the Android app
+                   scores: 'liveScores', favteams: 'favTeams', favteamsts: 'favTeamsTs' };
 // the 8 accent choices, identical to the Android app
 const ACCENTS = [['Royal (default)', '#7B5BF5'], ['Gold', '#E0A400'], ['Ocean', '#2E86F5'],
                  ['Crimson', '#E23B4E'], ['Emerald', '#1DB954'], ['Pink', '#E754A6'],
@@ -3822,7 +4203,7 @@ function applyAccountPrefs() {
         if (pr[acc] !== undefined) localStorage.setItem('ckp-' + loc, JSON.stringify(pr[acc]));
     // default-ON per-profile toggles (AJ Nov 15): a profile that never flipped one must NOT
     // inherit the cached value the LAST profile left in localStorage — undefined = back to ON
-    for (const loc of ['top10', 'guidesports'])
+    for (const loc of ['top10', 'guidesports', 'scores', 'favteams', 'favteamsts'])
         if (pr[PREF_MAP[loc]] === undefined) localStorage.removeItem('ckp-' + loc);
     applyAccent();   // repaint the theme whenever prefs land (load, profile switch, cross-device sync)
 }
@@ -3862,17 +4243,22 @@ function sectionText(t) {
 // toggles used to call renderSettings() which wipes + rebuilds the whole body = a visible flash
 // on every tap. This flips the pref and updates ONLY this row's value text — no re-render, no blink.
 function toggleRow(label, getOn, flip) {
-    const r = settingRow(label, getOn() ? 'On' : 'Off', () => {
-        flip();
-        const v = r.querySelector('.srow-value'); if (v) v.textContent = getOn() ? 'On' : 'Off';
-    });
+    // a real switch (AJ Dec 25 "do the switches too") — flips in place, no page rebuild
+    const r = document.createElement('div'); r.className = 'srow';
+    r.innerHTML = `<span class="srow-label">${label}</span><span class="sw${getOn() ? ' on' : ''}"><i></i></span>`;
+    r.onclick = () => { flip(); r.querySelector('.sw').classList.toggle('on', !!getOn()); };
     return r;
 }
+// SETTINGS (Dec 26, parity with the TV app): categories instead of one long list — Account
+// first — a category list on the left with its options on the right (a chip strip on phones).
+let settingsCat = 'Account';
 function renderSettings() {
     const body = $('settings-body');
     body.innerHTML = '';
-    const h = document.createElement('h2'); h.textContent = 'Settings'; body.appendChild(h);
-    // user card — avatar circle + who you are + access line (Stremio's account header)
+    const G = {}; const ORDER = ['Account', 'Profile', 'Home', 'Live TV & Sports', 'Playback', 'Look', 'Notifications', 'Help & About'];
+    const ICON = { 'Account': '🔑', 'Profile': '👤', 'Home': '🏠', 'Live TV & Sports': '📺', 'Playback': '▶️', 'Look': '🎨', 'Notifications': '🔔', 'Help & About': '❓' };
+    const add = (cat, el) => { (G[cat] = G[cat] || []).push(el); return el; };
+    // user card — avatar circle + who you are + access line
     const card = document.createElement('div'); card.className = 'user-card';
     const _dev = S.access?.devices > 0 ? ` · 🖥️ ${S.access.devices} device${S.access.devices === 1 ? '' : 's'}` : '';
     const statusLine = S.guest || !S.email ? 'Tap to sign in'
@@ -3882,61 +4268,35 @@ function renderSettings() {
     card.innerHTML = `<div class="uc-avatar">${(S.email || 'G')[0].toUpperCase()}</div>
         <div><div class="uc-email">${S.email || 'Guest'}</div><div class="uc-sub muted">${statusLine}</div></div>`;
     if (S.guest || !S.email) card.onclick = () => { localStorage.removeItem('ck'); location.reload(); };
-    body.appendChild(card);
+    add('Account', card);
     if (!S.guest && S.email) {
-        // profile lives in Settings on phone (no profile tab in the bottom bar), like the native app
-        body.appendChild(settingRow('Switch profile', S.user || '', () => profileManager()));
-        body.appendChild(settingRow('Sync library now', '', async () => {
+        add('Account', settingRow('Sync library now', '', async () => {
             toast('Syncing…');
             const st = await j(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}`);
             if (st) { S.state = st; applyAccountPrefs(); lastSyncSig = syncSig(); }
             toast('Library synced');
         }));
-        body.appendChild(settingRow('Sign out', '', () => { localStorage.removeItem('ck'); location.reload(); }));
-        body.appendChild(settingRow('Delete account', '', async () => {
+        add('Account', settingRow('Sign out', '', () => { localStorage.removeItem('ck'); location.reload(); }));
+        add('Account', settingRow('Delete account', '', async () => {
             if (!(await ckAsk('Delete account?',
                 'This permanently deletes your account and synced library on the server.', 'Delete', true))) return;
             const r = await j(`${SERVICE}/tvapp/delete`, { method: 'POST', body: { email: S.email, token: S.token } });
             if (!r?.ok) { toast("Couldn't delete — check your connection"); return; }
             localStorage.removeItem('ck'); location.reload();
         }));
+        add('Profile', settingRow('Profiles — name, picture, switch', S.user || '', () => profileManager()));
     }
     const st = pstate();
-    // grouped like the Android app's settings screen, not one flat list
-    body.appendChild(sectionText('APPEARANCE'));
-    body.appendChild(settingRow('Accent color', PREF('accentname', '') || 'Royal (default)', () => accentPicker()));
-    body.appendChild(toggleRow('Show titles under posters', () => PREF('titles', true),
-        () => SETPREF('titles', !PREF('titles', true))));
-    body.appendChild(toggleRow('Blur unwatched episode images', () => PREF('blur', false),
-        () => SETPREF('blur', !PREF('blur', false))));
-
-    body.appendChild(sectionText('HOME & LIBRARY'));
     const shelves = (st.shelves && st.shelves.length) ? st.shelves : CK_CAT.DEFAULT_SHELVES;
-    body.appendChild(settingRow('Shelves', `${shelves.length} shelves`, () => shelfPicker()));
-    body.appendChild(settingRow('Reorder shelves', 'Set the order they show on Home', () => shelfReorder()));
-    body.appendChild(toggleRow('Hide watched titles', () => PREF('hidewatched', false),
-        () => SETPREF('hidewatched', !PREF('hidewatched', false))));
-    // Top 10 Today row toggle (TV parity, AJ Nov 15) — addon users only (a home row the
-    // tracker shell never has). OFF yanks the LIVE row now — Home isn't rebuilt on nav,
-    // so waiting for the next home() would bring it back ("it came back").
-    if (hasService()) body.appendChild(toggleRow('Top 10 Today on Home', () => PREF('top10', true), () => {
+    add('Home', settingRow('Shelves', `${shelves.length} shelves`, () => shelfPicker()));
+    add('Home', settingRow('Reorder shelves', 'Set the order they show on Home', () => shelfReorder()));
+    // Top 10 Today row toggle — addon users only. OFF yanks the LIVE row now — Home isn't
+    // rebuilt on nav, so waiting for the next home() would bring it back ("it came back").
+    if (hasService()) add('Home', toggleRow('Top 10 Today on Home', () => PREF('top10', true), () => {
         SETPREF('top10', !PREF('top10', true));
         if (!top10HolderEl || !top10HolderEl.isConnected) return;
         if (PREF('top10', true)) top10Row(top10HolderEl); else top10HolderEl.innerHTML = '';
     }));
-    // "Live sports in Guide" (TV guideSports parity, AJ Nov 15): hides the 🔴 per-sport LIVE
-    // sections inside the canvas guide. liveok gate ("doesn't matter if they don't have live
-    // tv"): VOD-only plans never see a toggle for a guide their plan locks — row lands async
-    // into a pre-placed holder so the probe never stalls the page. Display-only either way:
-    // live access is decided server-side on every request, this row can never grant anything.
-    if (hasService() && S.liveCat) {
-        const lsHolder = document.createElement('div'); body.appendChild(lsHolder);
-        lvLiveOk().then(ok => {
-            if (ok && lsHolder.isConnected) lsHolder.appendChild(
-                toggleRow('Live sports in Guide', () => PREF('guidesports', true),
-                    () => SETPREF('guidesports', !PREF('guidesports', true))));
-        }).catch(() => {});
-    }
     // cycles Home → Live TV → Library; stored as the nav key — updates in place, no re-render
     const LANDING = [['home', 'Home'], ['livetv', 'Live TV'], ['library', 'Library']];
     const landRow = settingRow('Open app on',
@@ -3946,22 +4306,57 @@ function renderSettings() {
             SETPREF('landingtab', next[0]);
             const v = landRow.querySelector('.srow-value'); if (v) v.textContent = next[1];
         });
-    body.appendChild(landRow);
-
-    body.appendChild(sectionText('NOTIFICATIONS'));
-    body.appendChild(toggleRow('New episode notifications', () => PREF('notifnew', true),
-        () => SETPREF('notifnew', !PREF('notifnew', true))));
-
-    // Player settings only exist when there's something to PLAY
-    if (hasService()) {
-        body.appendChild(sectionText('PLAYBACK'));
-        body.appendChild(settingRow('Player', '', () => playerSettings()));
+    add('Home', landRow);
+    add('Home', toggleRow('Hide watched titles', () => PREF('hidewatched', false),
+        () => SETPREF('hidewatched', !PREF('hidewatched', false))));
+    // Live TV rows only for plans that have Live TV (display-only: access is decided
+    // server-side on every request) — they land async so the probe never stalls the page
+    if (hasService() && S.liveCat) {
+        const lsHolder = document.createElement('div'); add('Live TV & Sports', lsHolder);
+        lvLiveOk().then(ok => {
+            if (!ok) { lsHolder.innerHTML = '<div class="muted" style="padding:.6rem 0">Live TV is not part of this plan.</div>'; return; }
+            lsHolder.appendChild(toggleRow('Live scores on games', () => PREF('scores', true),
+                () => SETPREF('scores', !PREF('scores', true))));
+            // one switch for everything sports (AJ Dec 25): live games, Upcoming, sports
+            // sections and tabs, the games on On Now
+            lsHolder.appendChild(toggleRow('Sports (games, scores, sports channels)', () => PREF('guidesports', true),
+                () => SETPREF('guidesports', !PREF('guidesports', true))));
+        }).catch(() => {});
     }
-
-    body.appendChild(sectionText('MORE'));
-    body.appendChild(settingRow('Addons',
+    if (hasService()) add('Playback', settingRow('Player', '', () => playerSettings()));
+    add('Look', settingRow('Accent color', PREF('accentname', '') || 'Royal (default)', () => accentPicker()));
+    add('Look', toggleRow('Show titles under posters', () => PREF('titles', true),
+        () => SETPREF('titles', !PREF('titles', true))));
+    add('Look', toggleRow('Blur unwatched episode images', () => PREF('blur', false),
+        () => SETPREF('blur', !PREF('blur', false))));
+    add('Notifications', toggleRow('New episode notifications', () => PREF('notifnew', true),
+        () => SETPREF('notifnew', !PREF('notifnew', true))));
+    add('Help & About', settingRow('Addons',
         S.guest ? 'sign in to add' : `${S.addons.length} added`, () => addonsPage()));
-    body.appendChild(settingRow('Legal & About', '', () => aboutPage()));
+    add('Help & About', settingRow('Legal & About', '', () => aboutPage()));
+
+    const cats = ORDER.filter(c => (G[c] || []).length);
+    if (!cats.includes(settingsCat)) settingsCat = cats[0];
+    const wrap = document.createElement('div'); wrap.className = 'set2';
+    const nav = document.createElement('div'); nav.className = 'set2-nav';
+    const h = document.createElement('h2'); h.textContent = 'Settings'; nav.appendChild(h);
+    const list = document.createElement('div'); list.className = 'set2-list'; nav.appendChild(list);
+    const pane = document.createElement('div'); pane.className = 'set2-pane';
+    const show = c => {
+        settingsCat = c;
+        list.querySelectorAll('.set2-cat').forEach(b => b.classList.toggle('on', b.dataset.c === c));
+        pane.innerHTML = '';
+        const t = document.createElement('h3'); t.className = 'set2-title'; t.textContent = c; pane.appendChild(t);
+        for (const el of G[c]) pane.appendChild(el);
+    };
+    for (const c of cats) {
+        const b = document.createElement('button'); b.className = 'set2-cat'; b.dataset.c = c;
+        b.innerHTML = `<span class="set2-ico">${ICON[c] || ''}</span>${c}`;
+        b.onclick = () => show(c);
+        list.appendChild(b);
+    }
+    wrap.appendChild(nav); wrap.appendChild(pane); body.appendChild(wrap);
+    show(settingsCat);
 }
 function settingsSub(title, build) {
     const body = $('settings-body');

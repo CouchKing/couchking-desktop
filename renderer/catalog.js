@@ -159,7 +159,8 @@ const CK_CAT = (() => {
         "Sci-Fi": 10765, War: 10768, Western: 37 };
     // profile avatars + background colors — SAME sets as the TV app (parity)
     const AVATAR_CHOICES = ["👑","🦁","🦊","🐼","🐸","🚀","🌸","🎮","🐱","🐶","🐰","🐻",
-        "🐧","🦄","⚽","🍕","🤖","👽","🦸","🍿","⭐","🌟","🎈","🎸"];
+        "🐧","🦄","⚽","🍕","🤖","👽","🦸","🍿","⭐","🌟","🎈","🎸",
+        "🐯","🐵","🐨","🐷","🐮","🐺","🦉","🦋","🐢","🐙","🦖","🐬","🦈","🐝","🐞","🦩","🏀","🏈","⚾","🏒","🎾","🏎️","🛹","🎯","🎬","🎧","🎤","🎨","🎹","🥁","🍔","🌮","🍩","🍦","🍓","☕","🔥","⚡","🌈","🌙","☀️","❄️","🌵","🌻","💎","🎃","👻","🤠","🥷","🧙","🧜","🧛","🧟","😎","🤓","🥳","😈","💀"];
     const COLOR_CHOICES = ["#7B5BF5","#E2574C","#4CAF7D","#E2A54C","#4C9DE2","#C24CE2","#E24C9D","#3FB6B0"];
     return { SHELF_CATALOG, DEFAULT_SHELVES, MOVIE_CATS, TV_CATS, ANIME_CATS, SHELF_GROUPS, GENRES, TMDB_GENRE_IDS, TMDB_TV_GENRE_IDS, AVATAR_CHOICES, COLOR_CHOICES };
 })();
