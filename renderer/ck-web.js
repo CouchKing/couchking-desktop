@@ -25,12 +25,13 @@
         rew: 'M11,18V6l-8.5,6L11,18zM11.5,12l8.5,6V6l-8.5,6z',
         ffwd: 'M4,18l8.5,-6L4,6v12zM13,6v12l8.5,-6L13,6z',
         next: 'M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z',
-        subs: 'M20,4H4C2.9,4 2,4.9 2,6v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM4,12h4v2H4V12zM14,18H4v-2h10V18zM20,18h-4v-2h4V18zM20,14H10v-2h10V14z',
+        subs: 'M20,4H4C2.9,4 2,4.9 2,6v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM20,18H4V6h16V18zM6,10h2v2H6zM6,14h8v2H6zM16,14h2v2h-2zM10,10h8v2h-8z',
         textsize: 'M2,10 h7 v2.3 h-2.3 V20 H4.3 v-7.7 H2 Z M11,4 h11 v2.8 h-4.1 V20 h-2.8 V6.8 H11 Z',
         scale: 'M15,3l2.3,2.3 -2.89,2.87 1.42,1.42L18.7,6.7 21,9V3h-6zM3,9l2.3,-2.3 2.87,2.89 1.42,-1.42L6.7,5.3 9,3H3v6zM9,21l-2.3,-2.3 2.89,-2.87 -1.42,-1.42L5.3,17.3 3,15v6h6zM21,15l-2.3,2.3 -2.87,-2.89 -1.42,1.42 2.89,2.87L15,21h6v-6z',
         speed: 'M20.38,8.57l-1.23,1.85a8,8 0,0 1,-0.22 7.58H5.07A8,8 0,0 1,15.58 6.85l1.85,-1.23A10,10 0,0 0,3.35 19a2,2 0,0 0,1.72 1h13.85a2,2 0,0 0,1.74 -1,10 10,0 0,0 -0.27,-10.44zM10.59,15.41a2,2 0,0 0,2.83 0l5.66,-8.49 -8.49,5.66a2,2 0,0 0,0 2.83z',
-        info: 'M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z',
+        info: 'M11,7h2v2h-2zM11,11h2v6h-2zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z',
         fav: 'M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z',
+        flag: 'M12.36,6l0.4,2H18v6h-3.36l-0.4,-2H7V6h5.36M14,4H5v17h2v-7h5.6l0.4,2h7V6h-5.6L14,4z',
         guide: 'M3,5h18v2H3zM3,9h18v2H3zM3,13h12v2H3zM3,17h12v2H3z',
         fs: 'M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z',
         pip: 'M19,7h-8v6h8V7zM21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3zM21,19H3V4.98h18V19z',
@@ -130,10 +131,13 @@
                 <video autoplay playsinline></video>
                 <canvas class="wp-hold hidden"></canvas>
                 <div class="wp-cue"></div>
-                <div class="wp-phstat"></div>
+                <div class="wp-stage"><div class="wps-art"></div><div class="wps-shade"></div><div class="wps-mid">
+                  <div class="wps-id"></div><div class="wps-head"></div><span class="ck-ring"></span>
+                  <div class="wps-bar"><div></div></div><div class="wp-phstat"></div><div class="wps-own">It'll start on its own.</div></div></div>
+                <div class="wp-spin"><span class="ck-ring"></span></div>
                 <div class="wp-ui">
                   <div class="wp-top">
-                    <button class="wp-btn wp-back">‹ Back</button><span class="wp-title"></span>
+                    <button class="wp-btn wp-back">‹ Back</button><span class="wp-tt"><span class="wp-title"></span><span class="wp-sub"></span></span>
                     <span class="wp-right"><span class="wp-clock"></span><span class="wp-ends"></span></span>
                     <button class="wp-btn wp-corner wp-pip" title="Pop out">${ckIc('pip')}</button>
                     <button class="wp-btn wp-corner wp-cast" title="Cast">${ckIc('cast')}</button>
@@ -160,7 +164,7 @@
                       <div class="wp-cell"><span>Speed</span><button class="wp-btn wp-speed">${ckIc('speed')}</button></div>
                       <div class="wp-cell"><span>Restart</span><button class="wp-btn wp-restart" title="Play from beginning">${ckIc('restart')}</button></div>
                       <div class="wp-cell"><span>Info</span><button class="wp-btn wp-info">${ckIc('info')}</button></div>
-                      <div class="wp-cell"><span>Report</span><button class="wp-btn wp-report" title="Report a problem">${ckIc('info')}</button></div>
+                      <div class="wp-cell"><span>Report</span><button class="wp-btn wp-report" title="Report a problem">${ckIc('flag')}</button></div>
                       <div class="wp-cell"><span>Volume</span><input class="wp-vol" type="range" min="0" max="1" step=".05" value="1"></div>
                       <div class="wp-cell"><span>Fullscreen</span><button class="wp-btn wp-fs">${ckIc('fs')}</button></div>
                     </div>
@@ -171,8 +175,45 @@
                   <div class="wp-hint hidden">Trouble playing? Some formats need the free desktop app —
                     <a href="https://couchking.app/downloads" target="_blank">couchking.app/downloads</a></div>
                 </div>`;
-            player.querySelector('.wp-title').textContent = title || '';
+            // title big, episode on its own line under it (TV parity, Dec 28)
+            const tm = /^(.*?)\s+S(\d+)E(\d+)(?:\s+[—·-]\s+(.*))?$/.exec(title || '');
+            player.querySelector('.wp-title').textContent = tm ? tm[1] : (title || '');
+            player.querySelector('.wp-sub').textContent = tm ? `Season ${+tm[2]}, Episode ${+tm[3]}` + (tm[4] ? `  ·  ${tm[4]}` : '') : '';
             const v = player.querySelector('video');
+            // LOADING / GETTING-READY SCREEN + BUFFER CIRCLE (Dec 28, same as the TV app): the page used to
+            // sit black until the first picture. Gone the moment anything plays; the getting-ready version
+            // only covers the caching clip, never the "too many devices" style messages.
+            const stage = player.querySelector('.wp-stage'), spin = player.querySelector('.wp-spin');
+            const idm = /^(tt\d+)(?::(\d+):(\d+))?/.exec(sid || '');
+            const stageOn = (on) => { stage.classList.toggle('on', on); player?.classList.toggle('staged', on);
+                if (!on) stage.classList.remove('wait', 'pct'); };
+            {
+                const idEl = stage.querySelector('.wps-id');
+                const nm = document.createElement('div'); nm.className = 'wps-name'; nm.textContent = tm ? tm[1] : (title || '');
+                idEl.appendChild(nm);
+                if (idm) {
+                    stage.querySelector('.wps-art').style.backgroundImage = `url(https://images.metahub.space/background/medium/${idm[1]}/img)`;
+                    const lg = new Image(); lg.alt = '';
+                    lg.onload = () => nm.replaceWith(lg);
+                    lg.src = `https://images.metahub.space/logo/medium/${idm[1]}/img`;
+                    if (idm[2]) stage.querySelector('.wps-head').textContent = `Season ${idm[2]}, Episode ${idm[3]}`;
+                }
+                stageOn(true);
+            }
+            const stageWait = (txt, pct) => {
+                stage.classList.add('wait'); stage.classList.toggle('pct', pct > 0);
+                stage.querySelector('.wps-bar > div').style.width = Math.min(100, Math.max(1, pct)) + '%';
+                stage.querySelector('.wps-head').textContent = idm && idm[2] ? `Getting Season ${idm[2]}, Episode ${idm[3]} ready` : 'Getting this movie ready';
+                stageOn(true);
+            };
+            let spinT = 0;
+            const spinOff = () => { clearTimeout(spinT); spin.classList.remove('on'); player?.classList.remove('buffering'); };
+            v.addEventListener('waiting', () => { clearTimeout(spinT); spinT = setTimeout(() => {
+                if (player && !stage.classList.contains('on') && !v.paused) { spin.classList.add('on'); player.classList.add('buffering'); } }, 500); });
+            v.addEventListener('playing', () => { spinOff(); if (!stage.classList.contains('wait')) stageOn(false); });
+            v.addEventListener('timeupdate', () => { if (spin.classList.contains('on') && v.readyState > 2) spinOff(); });
+            // the browser refused to start by itself: the play button has to be reachable
+            v.addEventListener('canplay', () => setTimeout(() => { if (v.paused && !stage.classList.contains('wait')) stageOn(false); }, 400));
             const ui = player.querySelector('.wp-ui');
             // POP-OUT (Picture-in-Picture) + CAST (AJ Sep 26 "pop out view to read a text + cast button").
             // PiP: manual button AND auto pop-out when you leave/hide the tab while it's playing, so it
@@ -451,7 +492,7 @@
                 if (box) { box.remove(); return; }   // toggle off
                 box = document.createElement('div');
                 box.className = 'wp-reportbox';
-                box.innerHTML = `<div class="wp-rpt-title">🛟 Report a problem</div>
+                box.innerHTML = `<div class="wp-rpt-title">Report a problem</div>
                     <textarea class="wp-rpt-text" rows="3" placeholder="What's wrong? Type it here…"></textarea>
                     <div class="wp-rpt-row"><button class="wp-btn wp-rpt-send">Send</button>
                     <button class="wp-btn wp-rpt-cancel">Cancel</button></div>`;
@@ -472,7 +513,7 @@
                                 ctx: `Web player — ${title || '?'} @ ${Math.floor(posS / 60)}m${posS % 60}s`,
                             }),
                         });
-                        box.innerHTML = '<div class="wp-rpt-title">Sent — thank you! 🛟</div>';
+                        box.innerHTML = '<div class="wp-rpt-title">Sent. Thank you!</div>';
                         setTimeout(() => box.remove(), 1600);
                     } catch { box.innerHTML = '<div class="wp-rpt-title">Couldn\'t send — try again in a minute</div>'; setTimeout(() => box.remove(), 2200); }
                 };
@@ -631,7 +672,8 @@
                                                          : url.replace('/tb/', '/tbstat/');
                 clearTimeout(state.statT);
                 const sEl = player.querySelector('.wp-phstat');
-                if (sEl) { sEl.textContent = 'caching…'; sEl.style.display = 'block'; }
+                if (sEl) { sEl.textContent = 'One moment…'; sEl.style.display = 'block'; }
+                const cachingClip = (state.dur >= 29 && state.dur <= 31) || (state.dur >= 295 && state.dur <= 305);
                 const my = (state.statSeq = (state.statSeq || 0) + 1);
                 const tick = async () => {
                     if (!state || !state.notice || state.statSeq !== my) return;
@@ -651,6 +693,7 @@
                               + (eta > 0 && eta <= 120 ? ` · ${eta}s` : eta > 120 ? ` · ${Math.round(eta / 60)} min` : '')
                           : st.state === 'starting' ? 'starting…' : '';
                         if (sEl && txt) sEl.textContent = txt;
+                        if (txt && cachingClip) stageWait(txt, pct);
                         if (st.state === 'ready') armNoticeProbe(0);   // swap NOW, not next tick
                     } catch {}
                     if (state && state.notice && state.statSeq === my) state.statT = setTimeout(tick, wait);
@@ -681,6 +724,7 @@
                     clearTimeout(state.statT); state.statSeq = (state.statSeq || 0) + 1;
                     const se = player.querySelector('.wp-phstat');
                     if (se) se.style.display = 'none';   // readout off with the real stream
+                    stage.classList.remove('wait', 'pct');   // the next 'playing' lifts the screen
                     noticeChrome(false);
                     state.dur = 0;
                     httpText(`${SVC}/webplay/probe?u=${u}`).then(t => {
@@ -749,7 +793,8 @@
                     }
                     // Skip Recap window (Oct 16): sits before the intro; chapter- or
                     // subtitle-derived ("previously on" cue), end = measured intro start
-                    if (!state.recapHandled && recapFromMs >= 0 && recapToMs > recapFromMs) {
+                    if (state.notice) skipRow.classList.add('hidden');   // never on the waiting screen
+                    if (!state.notice && !state.recapHandled && recapFromMs >= 0 && recapToMs > recapFromMs) {
                         const p = cur() * 1000;
                         const inR = p >= recapFromMs && p <= recapToMs - 2000;
                         if (inR) {
@@ -761,7 +806,7 @@
                         }
                     }
                     // learned skip-intro window (from /player/resume): button lives inside it
-                    if (!state.introHandled && introFromMs >= 0 && introToMs > introFromMs
+                    if (!state.notice && !state.introHandled && introFromMs >= 0 && introToMs > introFromMs
                         && state.skipMode !== 'recap') {
                         const p = cur() * 1000;
                         const inWin = p >= introFromMs && p <= introToMs - 2000;
@@ -770,7 +815,7 @@
                         if (!inWin && p >= introToMs - 2000) state.introHandled = true;
                     }
                     // after-credits (AJ Sep 16): jump-to-scene button per stinger, in sequence
-                    if (afterCredits.length) {
+                    if (!state.notice && afterCredits.length) {
                         const p = cur() * 1000;
                         const nextAc = afterCredits.find(x => x.from > p + 1500);
                         const prevEnd = Math.max(-1, ...afterCredits.filter(x => x.to <= p).map(x => x.to));
@@ -837,6 +882,7 @@
                     setTimeout(() => { if (state) seekTo(cur()); }, 2500 * state.errRetries);
                     return;
                 }
+                stageOn(false); spinOff();
                 player?.querySelector('.wp-hint')?.classList.remove('hidden');
             });
             v.addEventListener('play', () => { player.querySelector('.wp-pp').innerHTML = ckIc('pause'); });
@@ -1027,7 +1073,7 @@
             <div class="wp-ui">
               <div class="wp-top">
                 <button class="wp-btn wp-back">‹ Back</button><span class="wp-title"></span>
-                <span class="wp-right"><span class="wp-live">🔴 LIVE</span><span class="wp-clock"></span></span>
+                <span class="wp-right"><span class="wp-live">LIVE</span><span class="wp-clock"></span></span>
               </div>
               <div class="wp-bottom">
                 <div class="wp-controls">
@@ -1116,7 +1162,7 @@
         ovImg.style.cssText = 'max-height:90px;max-width:220px'; ovImg.onerror = () => { ovImg.style.display = 'none'; };
         if (logo) ovImg.src = logo; else ovImg.style.display = 'none';
         const ovSpin = document.createElement('div');
-        ovSpin.style.cssText = 'width:34px;height:34px;border:3px solid #333;border-top-color:#e64545;border-radius:50%;animation:ckspin 1s linear infinite';
+        ovSpin.className = 'ck-ring';
         const ovName = document.createElement('div'); ovName.style.cssText = 'font-size:21px;color:#fff;font-weight:600';
         const ovNow = document.createElement('div'); ovNow.style.cssText = 'font-size:15px;color:#9a9aa4';
         ov.append(ovImg, ovSpin, ovName, ovNow);

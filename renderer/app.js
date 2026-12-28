@@ -132,13 +132,51 @@ function profColor(p) {
     const pal = CK_CAT.COLOR_CHOICES;
     return pal[Math.abs(h) % pal.length];
 }
+// Fan-wiki pictures refuse to load when the request says which site it came from (they 404 with
+// a Referer), which a CSS background always sends — so those go in a real <img> that sends none.
+// Dec 26: this is why character pictures were blank grey circles on web/desktop.
+// See-through pictures (character cut-outs) get a soft gradient in the picture's own main color
+// behind them — nobody has to know which are transparent or pick a color (AJ Dec 26). Opaque
+// pictures are left alone. Same rule as the TV app's picTint.
+function ckPicTint(el, im) {
+    try {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 16;
+        const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0, 16, 16);
+        const d = cx.getImageData(0, 0, 16, 16).data;
+        let clear = 0, n = 0, r = 0, g = 0, b = 0;
+        for (let i = 0; i < d.length; i += 4) { const a = d[i + 3];
+            if (a < 40) clear++; else if (a > 200) { n++; r += d[i]; g += d[i + 1]; b += d[i + 2]; } }
+        if (clear < 13 || !n) return;
+        r /= n * 255; g /= n * 255; b /= n * 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dl = mx - mn;
+        let hh = 255, sat = mx ? dl / mx : 0;
+        if (sat >= 0.12 && dl) hh = 60 * (mx === r ? ((g - b) / dl + 6) % 6 : mx === g ? (b - r) / dl + 2 : (r - g) / dl + 4);
+        else sat = 0.35;
+        sat = Math.min(0.6, Math.max(0.35, sat));
+        const hsl = v => { const l = v * (1 - sat / 2), sl = (l === 0 || l === 1) ? 0 : (v - l) / Math.min(l, 1 - l); return `hsl(${Math.round(hh)} ${Math.round(sl * 100)}% ${Math.round(l * 100)}%)`; };
+        el.style.background = `linear-gradient(${hsl(0.62)}, ${hsl(0.26)})`;
+    } catch { }
+}
+function ckPicBg(el, u) {
+    // crop from the TOP so heads stay in the circle (AJ Dec 26: characters were cut off)
+    u = String(u || '').replace('/smart/width/', '/top-crop/width/');
+    const old = el.querySelector(':scope > img.ckpic');
+    if (/wikia\.nocookie\.net|fandom\.com/.test(u)) {
+        el.style.backgroundImage = ''; el.style.overflow = 'hidden';
+        const im = old || document.createElement('img');
+        if (!old) { im.className = 'ckpic'; im.referrerPolicy = 'no-referrer'; im.crossOrigin = 'anonymous'; im.loading = 'lazy'; im.alt = '';
+            im.onload = () => ckPicTint(el, im);
+            im.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit;pointer-events:none'; el.appendChild(im); }
+        if (im.src !== u) im.src = u;
+    } else { if (old) old.remove(); el.style.backgroundImage = u ? `url("${u.replace(/"/g, '%22')}")` : ''; }
+}
 function paintAvatar(el, p) {
     if (!el) return;
     el.textContent = (p && p.pic) ? '' : ((p && p.avatar) || (p && p.name ? p.name[0].toUpperCase() : '👤'));
     el.style.background = p ? profColor(p) : '#241F3D';
     // profile PICTURE (Dec 25): an image URL (actor / show art) or a small data: photo
-    if (p && p.pic) { el.style.backgroundImage = `url("${String(p.pic).replace(/"/g, '%22')}")`; el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; }
-    else el.style.backgroundImage = '';
+    if (p && p.pic) { ckPicBg(el, p.pic); el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; }
+    else ckPicBg(el, '');
     el.style.borderRadius = '50%';
     el.style.display = 'inline-flex'; el.style.alignItems = 'center'; el.style.justifyContent = 'center';
 }
@@ -534,7 +572,7 @@ async function lvMultiview(seedId, seedName, seedLogo, opts) {
         pickEl.className = 'mv-picker';
         pickEl.innerHTML = `<div class="mv-pick-panel">
             <div class="mv-pick-head"><b>Pick a channel</b><button class="mv-pick-close">✕</button></div>
-            <input type="search" placeholder="🔎 Search channels">
+            <input type="search" placeholder="Search channels">
             <div class="mv-pick-list"><div class="lv-loading">Loading channels…</div></div></div>`;
         root.appendChild(pickEl);
         pickEl.onclick = (e) => { if (e.target === pickEl) closePick(); };
@@ -1099,7 +1137,7 @@ async function lvRenderBanner(el) {
         h += `<div class="lvb-strip"><div class="lvb-h">${sp.emoji} ${esc(sp.sport)} — <span class="lvb-livehdr">LIVE NOW</span></div><div class="lvb-row">${sp.live.map(g => card(g, true)).join('')}</div></div>`;
     const soon = sports.flatMap(sp => sp.soon.map(g => ({ ...g, _e: sp.emoji }))).sort((a, b) => a.s - b.s).slice(0, 25);
     if (soon.length)
-        h += `<div class="lvb-strip"><div class="lvb-h">📅 Upcoming games</div><div class="lvb-row">${soon.map(g => card({ ...g, t: g._e + ' ' + g.t }, false)).join('')}</div></div>`;
+        h += `<div class="lvb-strip"><div class="lvb-h">Upcoming games</div><div class="lvb-row">${soon.map(g => card({ ...g, t: g._e + ' ' + g.t }, false)).join('')}</div></div>`;
     el.innerHTML = h;
     addCreator();   // 🔴 creator banner at the top of Live TV
     el.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
@@ -1110,6 +1148,9 @@ async function lvRenderBanner(el) {
 // ON NOW (Dec 26, TV parity): one page of "what can I watch this second" — the creator's
 // stream first when live, games in progress with scores, what's coming up, your favorites,
 // what you watched last, then a strip per kind of channel. Sports strips obey the Sports switch.
+// the last 90 minutes before a game count down instead of showing the clock time
+function lvSoonWhen(g) { const m = Math.ceil((+g.s - Date.now()) / 60e3); return (m >= 1 && m <= 60) ? `Starts in ${m} min` : (g.when || ''); }
+let lvFinalsToday = [];
 async function lvRenderOnNow(grid, gd) {
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     const sportsOn = PREF('guidesports', true), now = Date.now();
@@ -1120,16 +1161,20 @@ async function lvRenderOnNow(grid, gd) {
     if (sportsOn && !lvRegion) {
         const d = await j(`${SERVICE}/live/${S.subKey}/games.json`).catch(() => null);
         if (page !== 'livetv' || lvGenre !== 'On Now') return;
-        const sports = d?.sports || [];
+        const sports = d?.sports || []; lvFinalsToday = d?.finals || [];
         const live = sports.flatMap(sp => (sp.live || []).map(g => ({ ...g, _e: sp.emoji || '' })));
         if (live.length) h += `<div class="lvb-strip"><div class="lvb-h"><span class="lvb-livehdr">LIVE</span> games</div><div class="lvb-row">` +
             live.map(g => { const sc = gameScore(g), ck = sc ? gameClock(g) : '';
-                return `<div class="lvb-card live" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(sc || (g._e + ' ' + g.t))}</div><div class="lvb-m"><span class="lvb-dot"></span>${esc(ck || 'LIVE')} • ${esc(g.ch)}</div></div>`; }).join('') + `</div></div>`;
+                return `<div class="lvb-card live" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(sc || (g._e + ' ' + g.t))}</div><div class="lvb-m"><span class="lvb-dot"></span>${esc(ck || 'LIVE')} • ${esc(g.ch)}</div>${g.sit ? `<div class="lvb-m" style="color:${g.rz ? '#FF6B6B' : '#F5B83D'}">${g.pos ? '🏈 ' + esc(g.pos) + ' · ' : ''}${esc(g.sit)}</div>` : ''}</div>`; }).join('') + `</div></div>`;
         const soon = sports.flatMap(sp => (sp.soon || []).map(g => ({ ...g, _e: sp.emoji || '' })))
             .filter(g => g.s - now < 12 * 3600e3).sort((a, b) => a.s - b.s).slice(0, 25);
         if (soon.length) h += `<div class="lvb-strip"><div class="lvb-h">Coming up</div><div class="lvb-row">` +
-            soon.map(g => `<div class="lvb-card" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(g._e + ' ' + g.t)}</div><div class="lvb-m">${esc(g.when)} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
+            soon.map(g => `<div class="lvb-card" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(g._e + ' ' + g.t)}</div><div class="lvb-m">${esc(lvSoonWhen(g))} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
     }
+    // today's finished games, each marked FINAL (same strip as the TV app)
+    if (sportsOn && lvFinalsToday.length) h += `<div class="lvb-strip"><div class="lvb-h">Final scores today</div><div class="lvb-row">` +
+        lvFinalsToday.map(g => { const t = g.tm || [];
+            return `<div class="lvb-card"><div class="lvb-t">${esc(t.length === 2 ? `${t[0].a} ${t[0].sc} – ${t[1].a} ${t[1].sc}` : g.t)}</div><div class="lvb-m">FINAL • ${esc(g.sp || '')}</div></div>`; }).join('') + `</div></div>`;
     const chCard = c => { const p = (c.progs || []).find(p => p.s <= now && p.e > now);
         return `<div class="lvb-card" data-ch="cklive:${esc(c.id)}" data-n="${esc(c.name)}"><div class="lvb-t">${esc(p?.t || c.name)}</div><div class="lvb-m">${esc(c.cleanName || c.name)}</div></div>`; };
     const strip = (title, list) => { if (list.length) h += `<div class="lvb-strip"><div class="lvb-h">${esc(title)}</div><div class="lvb-row">${list.slice(0, 24).map(chCard).join('')}</div></div>`; };
@@ -1156,7 +1201,7 @@ async function lvRenderUpcoming(grid) {
         h += `<div class="lvb-strip"><div class="lvb-h">${sp.emoji || ''} ${esc((sp.sport || '').toUpperCase())}</div><div class="lvb-row">` +
             soon.map(g => `<div class="lvb-card" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}">
                 <div class="lvb-t">${esc((sp.emoji ? sp.emoji + ' ' : '') + g.t)}</div>
-                <div class="lvb-m">${esc(g.when)} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
+                <div class="lvb-m">${esc(lvSoonWhen(g))} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
     }
     grid.innerHTML = h || '<div class="lv-loading">No upcoming games right now.</div>';
     grid.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
@@ -1384,7 +1429,7 @@ async function livetvPage() {
             chips.appendChild(b); continue;
         }
         b.className = 'lv-chip' + (g === lvGenre ? ' on' : '');
-        b.textContent = g;
+        b.textContent = g.replace('📅 ', '');
         b.onclick = () => { lvGenre = g; livetvPage(); };
         chips.appendChild(b);
     }
@@ -1393,20 +1438,20 @@ async function livetvPage() {
     // typing keeps focus.
     document.getElementById('lv-msearch')?.remove();
     const sin = document.createElement('input');
-    sin.type = 'search'; sin.placeholder = '🔎 Channels & shows';
+    sin.type = 'search'; sin.placeholder = 'Channels & shows';
     sin.style.cssText = 'background:#1c1c22;border:1px solid #3a3a44;border-radius:16px;padding:6px 14px;color:#fff;min-width:190px;font-size:14px;outline:none';
     sin.oninput = () => { clearTimeout(sin._t); sin._t = setTimeout(async () => {
         const qq = sin.value.trim();
         if (!qq) return livetvPage();
         const d2 = await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}/search=${encodeURIComponent(qq)}.json`);
         if (qq !== sin.value.trim()) return;   // stale response, user kept typing
-        const metas = d2?.metas || [];
+        const metas = lvUsaFirst(d2?.metas || [], qq);
         grid.innerHTML = metas.length ? '' : '<div class="lv-loading">No channels or shows match.</div>';
         const gl = metas.map(m => ({ id: m.id, name: m.name, now: '' }));
         for (const m of metas) {
             _lvRow(grid, m, gl);
             if (m.ckHit) {   // show-title hit: say WHY this channel matched (app + desktop rows)
-                const hit = (m.ckHit.live ? '🔴 ON NOW: ' : '📅 ') + m.ckHit.t + (m.ckHit.when ? ' • ' + m.ckHit.when : '');
+                const hit = (m.ckHit.live ? 'On now: ' : 'Coming up: ') + m.ckHit.t + (m.ckHit.when ? ' • ' + m.ckHit.when : '');
                 const el = grid.lastChild.querySelector('.lvg-next') || grid.lastChild.querySelector('.lvm-now');
                 if (el) { el.textContent = hit; el.classList.remove('dim'); if (m.ckHit.live) el.style.color = '#e64545'; }
             }
@@ -1542,7 +1587,7 @@ setInterval(async () => {
                 if (!on && el) el.remove();
             };
             want('badge-list', inList, '✓');
-            want('badge-done', isDone, '✓');
+            want('badge-done', isDone, '');
         });
     } catch {}
 }, 60000);
@@ -1656,11 +1701,12 @@ function posterEl(t, opts = {}) {
     const st = pstate();
     const hasBar = opts.pct >= 2 && opts.pct <= 97;
     const { inList, isDone } = markState(t);
-    d.innerHTML = `<div class="pwrap"><img loading="lazy" src="${t.poster || ''}">`
+    d.innerHTML = `<div class="pwrap${t.poster ? '' : ' noart'}"><div class="pcard">${String(t.name || '').replace(/</g, '&lt;')}</div>`
+        + (t.poster ? `<img class="fd" alt="" loading="lazy" src="${t.poster}" onload="this.classList.add('in')" onerror="this.style.display='none';this.parentNode.classList.add('noart')">` : '')
         + (opts.chip ? `<div class="ep-chip">${opts.chip}</div>` : '')
         + (opts.removable ? `<div class="cw-x" title="Remove from Continue Watching">✕</div>` : '')
         + (inList && !opts.removable ? '<div class="badge-list">✓</div>' : '')
-        + (isDone && !opts.removable ? '<div class="badge-done">✓</div>' : '')
+        + (isDone && !opts.removable ? '<div class="badge-done"></div>' : '')
         + (opts.newEps > 0 ? `<div class="badge-new">+${opts.newEps}</div>` : '')
         + (hasBar ? `<div class="bar"><div style="width:${opts.pct}%"></div></div>` : '')
         + `</div>`
@@ -1715,7 +1761,7 @@ function repaintBadges() {
                 if (!on && el) el.remove();
             };
             want('badge-list', inList, '✓');
-            want('badge-done', isDone, '✓');
+            want('badge-done', isDone, '');
         });
     } catch {}
 }
@@ -2086,6 +2132,7 @@ async function hero(st) {
     const heroKey = items.length ? items.map(x => x.id).join('|') + '|' + (cwChip(st, items[0]) || '') : 'trend';
     if (heroKey === lastHeroKey && h.childElementCount) return;   // quiet sync: no repaint when nothing changed
     clearInterval(_heroT); _heroT = 0; _heroItems = []; _heroIdx = 0;
+    h.classList.remove('hidden');   // hold the banner's place from the start: the rows used to jump down when it arrived
     if (!items.length) {
         // trending fallback — the pre-pager single hero, unchanged
         const tr = await tmdbRow('tv', 'trending/tv/week', 1);
@@ -2124,7 +2171,7 @@ function _paintHeroSlide(h, st, t, bg, sub, count) {
     if (!t || !bg) { h.classList.add('hidden'); return; }
     // no service on the account → tracker shell: More info only, no play button
     h.innerHTML = `<div class="hero-bg" style="background-image:url('${bg}')"></div><div class="hero-fade"></div>
-        <div class="hero-body"><h2>${t.name || ''}</h2><div class="hero-sub">${sub}</div>
+        <div class="hero-body">${/^tt\d+$/.test(t.id) ? `<img class="hero-logo" alt="" src="https://images.metahub.space/logo/medium/${t.id}/img" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()">` : ''}<h2>${t.name || ''}</h2><div class="hero-sub">${sub}</div>
         <div class="hero-btns">${hasService() ? `<button class="primary">▶ ${st.continue?.length ? 'Resume' : 'Watch'}</button>` : ''}
         <button class="ghost">More info</button></div></div>`
         // ‹ › manual flip over the art, like the TV pager's arrows (only when there IS a pager)
@@ -2386,7 +2433,7 @@ async function kidsHome(rows) {
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:.8rem;padding:1rem 1rem .4rem;flex-wrap:wrap';
     head.innerHTML = `<div style="font-size:1.5rem;font-weight:800;flex:1;min-width:8rem">${(pr?.avatar || '🧒')} ${String(pr?.name || 'Kids').replace(/</g, '&lt;')}</div>`;
-    const sin = document.createElement('input'); sin.type = 'search'; sin.placeholder = "🔎 Search kids' movies and shows";
+    const sin = document.createElement('input'); sin.type = 'search'; sin.placeholder = "Search kids' movies and shows";
     sin.style.cssText = 'background:#1c1c22;border:1px solid #3a3a44;border-radius:16px;padding:8px 14px;color:#fff;min-width:240px;font-size:14px;outline:none';
     const sw = document.createElement('button'); sw.className = 'ghost'; sw.textContent = 'Switch profile'; sw.onclick = () => profileManager();
     head.append(sin, sw); rows.appendChild(head);
@@ -2501,11 +2548,22 @@ let searchT = null;
 // iPhone-style scope PANELS on Search (AJ Oct 11): Movies / Shows / Anime. A picked panel
 // scopes typed searches to that type (Anime = Animation∩Japanese) and fills the empty state
 // with browse shelves for it — not just a blank box.
+// LIVE TV SEARCH = USA CHANNELS (AJ Dec 28), except the big ones (World Cup, Olympics…). Best match first.
+const LV_ABROAD = /^(FR|IN|ES|MX|IT|NL|DE|GR|PL|PT|RO|AU|BR|PH|PK|HU|BU|CZ|CHL|PER|TR|RUS|VN|ALB|AR|CAR|ZA|BIH|UK|CA|NZ|SE|DK|NO|FI)\s*[:(|]|\b(latin america|latam|brasil|m[eé]xico|colombia|argentina)\b|\((romania|india|italy|bolivia|czech republic|sweden|germany|hungary|bulgaria|luxembourg|dominican republic|chile|syria|slovakia|honduras|spain|france|mexico|canada|australia|uk|united kingdom|brazil|poland|portugal|greece|turkey|russia|netherlands|denmark|norway|finland|argentina|colombia|peru|philippines|pakistan)\)/i;
+const LV_BIG = /\b(world cup|olympics?|olympic games|copa am[eé]rica|uefa euro|euro 20\d\d|champions league|world baseball classic|gold cup|super bowl|wimbledon|world series)\b/i;
+function lvUsaFirst(metas, q) {
+    const n = q.toLowerCase();
+    const rank = (m) => { const a = String(m.name || '').toLowerCase();
+        if (!lvRegion && LV_ABROAD.test(m.name || '') && !/new mexico/i.test(m.name || ''))
+            return LV_BIG.test(`${m.name} ${m.ckHit?.t || ''}`) ? 5 : 9;
+        return a === n ? 0 : a.startsWith(n) ? 1 : a.includes(n) ? 2 : 3; };
+    return metas.map((m, i) => [rank(m), i, m]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+}
 let searchScope = '', sBrowseToken = 0;
 function paintSearchPanels() {
     const bar = $('search-panels'); if (!bar) return;
     bar.innerHTML = '';
-    for (const [key, emoji, label] of [['movie', '🎬', 'Movies'], ['series', '📺', 'Shows'], ['anime', '⛩️', 'Anime']]) {
+    for (const [key, emoji, label] of [['movie', '<svg viewBox="0 0 24 24" class="ck-pic" aria-hidden="true"><path d="M18 4l1.82 4H17l-1.8,-4h-2l1.8 4h-2.8l-1.8,-4H8.4l1.8 4H7.4L5.6 4H4c-1.1 0,-2 .9,-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2,-.9 2,-2V4h-4z"/></svg>', 'Movies'], ['series', '<svg viewBox="0 0 24 24" class="ck-pic" aria-hidden="true"><path d="M21 6h-7.59l3.29,-3.29L16 2l-4 4-4,-4-.71.71L10.59 6H3c-1.1 0,-2 .89,-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2,-.9 2,-2V8c0,-1.11,-.9,-2,-2,-2zm0 14H3V8h18v12zM9 10v8l7,-4z"/></svg>', 'Shows'], ['anime', '<svg viewBox="0 0 24 24" class="ck-pic" aria-hidden="true"><path d="M12 17.27L18.18 21l-1.64,-7.03L22 9.24l-7.19,-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>', 'Anime']]) {
         const b = document.createElement('button');
         b.className = 'spanel' + (searchScope === key ? ' on' : '');
         b.innerHTML = `<span class="spe">${emoji}</span><span>${label}</span>`;
@@ -2631,15 +2689,29 @@ $('search').addEventListener('input', () => {
         // old results up with a "Searching…" line so it never flashes empty mid-type.
         if (!holder.childElementCount)
             holder.innerHTML = '<p class="muted" style="padding-top:1rem">Searching…</p>';
+        const nk = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(the|a|an) (?=.)/, '');   // "office" means The Office
         const cine = (type) => Promise.race([
             j(`${CINE}/catalog/${type}/top/search=${encodeURIComponent(q)}.json`),
             new Promise(r => setTimeout(() => r(undefined), 2000)),
         ]);
         const hits = async (type, kind) => {
-            const d = await cine(type);
-            if (d?.metas?.length) return d.metas.slice(0, 25).map(x => ({ id: x.id, type, name: x.name, poster: x.poster }));
-            const t = await j(`https://api.themoviedb.org/3/search/${kind}?query=${encodeURIComponent(q)}&api_key=${TMDB}&include_adult=false`);
-            return (t?.results || []).slice(0, 25).map(r => ({ tmdb: r.id, type, name: r.title || r.name, poster: IMG(r.poster_path) }));
+            // both at once: Cinemeta misses whole films (Dec 28: Beverly Hills Chihuahua 2 and 3), so
+            // TMDB titles holding every typed word slot in right behind the matching ones
+            const [d, t] = await Promise.all([cine(type),
+                j(`https://api.themoviedb.org/3/search/${kind}?query=${encodeURIComponent(q)}&api_key=${TMDB}&include_adult=false`)]);
+            const yr = x => parseInt(String(x || '').slice(0, 4)) || 0;
+            const tm = (t?.results || []).map(r => ({ tmdb: r.id, type, name: r.title || r.name, poster: IMG(r.poster_path),
+                _y: yr(r.release_date || r.first_air_date), _v: r.vote_count || 0, _p: r.poster_path }));
+            if (!d?.metas?.length) return tm.slice(0, 25);
+            const base = d.metas.slice(0, 25).map(x => ({ id: x.id, type, name: x.name, poster: x.poster, _y: yr(x.releaseInfo || x.year) }));
+            const words = nk(q).split(' ').filter(Boolean), has = x => { const n = nk(x.name); return words.every(w => n.includes(w)); };
+            const extra = tm.filter(x => x._p && x._v >= 20 && has(x) &&
+                !base.some(b => nk(b.name) === nk(x.name) && (!b._y || !x._y || Math.abs(b._y - x._y) <= 1))).slice(0, 8);
+            let at = 0; while (at < base.length && has(base[at])) at++;
+            base.splice(at, 0, ...extra);
+            // an exact name typed leads the row
+            const ex = base.findIndex(x => nk(x.name) === nk(q)); if (ex > 0) base.unshift(...base.splice(ex, 1));
+            return base;
         };
         // scope-aware (AJ Oct 11 panels): a picked panel narrows the search to that type
         let s = [], m = [], people = [];
@@ -2654,18 +2726,41 @@ $('search').addEventListener('input', () => {
         }
         if ($('search').value.trim() !== q) return;   // a later keystroke owns the box now
         holder.innerHTML = '';
-        if (people.length) {
-            const l = document.createElement('div'); l.className = 'row-label'; l.textContent = 'People';
+        const addPeople = (people, title = 'People', holder = $('search-rows')) => {
+            if (!people.length) return;
+            const l = document.createElement('div'); l.className = 'row-label'; l.textContent = title;
             holder.appendChild(l);
             const strip = document.createElement('div'); strip.className = 'strip';
             for (const p of people) strip.appendChild(personCard(p));
             holder.appendChild(strip);
-        }
+        };
+        // people sit under the titles; they lead only once someone's full name is typed (Android 2.0.413)
+        const lead = people.some(p => nk(p.name) === nk(q)) && ![...s, ...m].some(t => nk(t.name) === nk(q));
+        if (lead) addPeople(people);
         addRow('Shows', s, null, holder);
         addRow('Movies', m, null, holder);
+        // the cast of the title it thinks you mean goes at the very bottom, loaded behind the titles so it
+        // never holds them up; strangers whose name merely resembles the title are left out (Dec 28)
+        const rank = t => { const n = nk(t?.name); return !t ? 9 : n === nk(q) ? 0 : n.startsWith(nk(q)) ? 1 : 2; };
+        const meant = lead ? null : rank(m[0]) < rank(s[0]) ? m[0] : (s[0] || m[0]);
+        if (!lead) addPeople(rank(meant) > 1 ? people : people.filter(p => { const n = nk(p.name); return rank(meant) === 0 ? n === nk(q) : n.startsWith(nk(q)) || n.split(' ').pop().startsWith(nk(q)); }));
+        if (meant) {
+            const ch = document.createElement('div'); holder.appendChild(ch);
+            castOf(meant).then(c => { if (ch.isConnected) addPeople(c, 'Cast of ' + meant.name, ch); }).catch(() => {});
+        }
         if (!holder.childElementCount) holder.innerHTML = `<p class="muted" style="padding-top:1rem">No results for “${q}”</p>`;
     }, 400);
 });
+// faces from one movie or show, stars first
+async function castOf(t) {
+    const tv = t.type === 'series', T = 'https://api.themoviedb.org/3', k = `api_key=${TMDB}`;
+    const id = t.tmdb || (await j(`${T}/find/${t.id}?external_source=imdb_id&${k}`))?.[tv ? 'tv_results' : 'movie_results']?.[0]?.id;
+    if (!id) return [];
+    const d = await j(`${T}/${tv ? `tv/${id}/aggregate_credits` : `movie/${id}/credits`}?${k}`);
+    return (d?.cast || []).filter(p => p.name && p.profile_path).sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).slice(0, 12)
+        .map(p => ({ id: p.id, name: p.name, photo: `https://image.tmdb.org/t/p/w185${p.profile_path}`,
+            role: (tv ? p.roles?.[0]?.character : p.character) || 'Actor' }));
+}
 // face + name matches for a typed query — real people search, not just text chips
 async function searchPeople(q) {
     const d = await j(`https://api.themoviedb.org/3/search/person?api_key=${TMDB}&query=${encodeURIComponent(q)}`);
@@ -2691,7 +2786,7 @@ async function personPage(p) {
     const body = $('person-body');
     body.innerHTML = `<button class="ghost small" id="person-back">‹ Back</button>
         <div class="person-head">${p.photo ? `<img src="${p.photo}">` : ''}<div><h2>${p.name}</h2><div class="muted">${p.role}</div></div></div>
-        <div id="person-rows"><p class="muted">Loading…</p></div>`;
+        <div id="person-rows"><div class="ck-wait"><span class="ck-ring"></span></div></div>`;
     $('person-back').onclick = () => nav('search');
     const c = await j(`https://api.themoviedb.org/3/person/${p.id}/combined_credits?api_key=${TMDB}`);
     const credits = [...(c?.cast || []), ...((c?.crew || []).filter(x => x.job === 'Director'))];
@@ -2737,13 +2832,13 @@ async function detail(t) {
     const st = pstate();
     const moviePct = t.type === 'movie' ? pctOf(st, { id: imdb }) : 0;
     const b = $('detail-body');
-    b.innerHTML = `<div class="d-head"><img class="d-poster" src="${meta.poster || t.poster || ''}">
-        <div><h2>${meta.name}</h2>
+    b.innerHTML = `<div class="d-head"><img class="d-poster" alt="" src="${meta.poster || t.poster || ''}" onerror="this.style.visibility='hidden'">
+        <div>${meta.logo ? `<img class="d-logo" alt="" src="${meta.logo}" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()">` : ''}<h2>${meta.name}</h2>
         <div class="d-meta">${meta.year || ''}${meta.runtime ? ' · ' + meta.runtime : ''} · ⭐ ${meta.imdbRating || '—'}${(meta.genres || []).length ? ' · ' + meta.genres.slice(0, 3).join(', ') : ''}</div>
         <div class="d-desc">${meta.description || ''}</div>
         <div class="d-btns">
           ${t.type === 'movie' && hasService() && ck.dlStart ? `<button class="ghost" id="d-download">⬇ Download</button>` : ''}
-          <button class="ghost hidden" id="d-trailer">🎬 Trailer</button>
+          <button class="ghost hidden" id="d-trailer">Trailer</button>
           <button class="ghost" id="d-list"></button>
           <button class="ghost" id="d-watched"></button>
           <button class="ghost" id="d-up" title="Thumbs up — For You shows more like this"></button>
@@ -2788,10 +2883,10 @@ async function detail(t) {
     const paintBtns = () => {
         const st = pstate();
         $('d-list').textContent = (st.watchlist || []).some(x => x.id === imdb) ? '✓ In My List' : '+ My List';
-        $('d-watched').textContent = (st.watchedIds || []).includes(imdb) ? '✓ Watched' : 'Mark watched';
+        $('d-watched').textContent = (st.watchedIds || []).includes(imdb) ? 'Watched' : 'Mark watched';
         const rv = ((st.ratings || {})[imdb] || {}).v || 0;
-        $('d-up').textContent = rv === 1 ? '👍 Liked' : '👍';
-        $('d-down').textContent = rv === -1 ? '👎 Not for me' : '👎';
+        $('d-up').innerHTML = rv === 1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M1,21h4V9H1V21zM23,10c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.59,7.59C7.22,7.95 7,8.45 7,9v10c0,1.1 0.9,2 2,2h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05c0.09,-0.23 0.14,-0.47 0.14,-0.73V10z"/></svg> Liked' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M9,21h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05C22.95,12.5 23,12.26 23,12v-2c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.58,7.59C7.22,7.95 7,8.45 7,9v10C7,20.1 7.9,21 9,21zM9,9l4.34,-4.34L12,10h9v2l-3,7H9V9zM1,9h4v12H1z"/></svg>';
+        $('d-down').innerHTML = rv === -1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.59,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM19,3v12h4V3H19z"/></svg> Not for me' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.58,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM15,15l-4.34,4.34L12,14H3v-2l3,-7h9V15zM19,3h4v12h-4z"/></svg>';
     };
     $('d-list').onclick = () => { if (S.guest) return gate('My List syncs across your devices with a free account.'); toggleList(tt); paintBtns(); };
     $('d-watched').onclick = () => { if (S.guest) return gate('Watch history syncs across your devices with a free account.'); toggleWatchedTitle(tt); paintBtns(); };
@@ -2858,13 +2953,13 @@ function seasons(meta) {
             el.style.opacity = aired ? 1 : .45;
             el.innerHTML = `<div class="ep-thumb">
                   <img loading="lazy" src="${e.thumbnail || ''}" class="${doBlur && !seen && aired ? 'blur' : ''}">
-                  ${seen ? '<div class="seen">✓</div>' : ''}
+                  ${seen ? '<div class="seen"></div>' : ''}
                   ${pct > 0 ? `<div class="ebar"><div style="width:${pct}%"></div></div>` : ''}
                 </div>
                 <div class="et"><b>${e.episode}. ${e.name || ''}</b><span>${(e.released || '').slice(0, 10)}${aired ? '' : ' · not aired'}</span>
                 ${e.overview && !(doBlur && !seen) ? `<div class="ep-desc">${e.overview}</div>` : ''}</div>
                 ${aired && hasService() && ck.dlStart ? `<button class="ep-eye ep-dl" title="Download for offline">⬇</button>` : ''}
-                <button class="ep-eye" title="${seen ? 'Watched — click to unmark' : 'Mark episode watched'}">${seen ? '✓' : '👁'}</button>`;
+                <button class="ep-eye" title="${seen ? 'Watched — click to unmark' : 'Mark episode watched'}"><i class="eye-i${seen ? ' on' : ''}"></i></button>`;
             // Stremio-style: the episode click opens its own PAGE (facts + streams filling
             // in) — never a toast-and-wait, never streams dumped at the page bottom
             el.onclick = () => aired && episodePage(cur.t, meta, e);
@@ -2981,7 +3076,7 @@ async function episodePage(t, meta, ep, autoplay = false) {
         <div class="muted" id="ep-note">Finding streams…</div>
         <div id="ep-streams" class="streams"></div>`;
     const paintWt = () => {
-        $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? '✓ Watched' : 'Mark watched';
+        $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? 'Watched' : 'Mark watched';
     };
     $('ep-watched').onclick = () => { if (S.guest) return gate('Track watched episodes with a free account.'); toggleEpWatched(sid); paintWt(); };
     paintWt();
@@ -3009,7 +3104,13 @@ async function episodePage(t, meta, ep, autoplay = false) {
         return;
     }
     if (!streams.length) {
-        $('ep-note').textContent = !aired ? 'This episode hasn’t aired yet.' : 'Still getting this ready — check back in a minute.';
+        if (!aired) {   // a real card, not one small line (Dec 28)
+            $('ep-note').classList.add('hidden');
+            const on = new Date(ep.released).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+            $('ep-streams').replaceChildren(streamEl({ ckNotice: true, name: 'Not out yet', title: 'This episode hasn’t aired yet.\nIt airs ' + on + '.' }));
+            return;
+        }
+        $('ep-note').textContent = 'Still getting this ready — check back in a minute.';
         return;
     }
     $('ep-note').classList.add('hidden');
@@ -3108,7 +3209,7 @@ async function reportStreamBad(hash, st) {
 async function pickStream(sid, label, autoFirst = false) {
     if (!hasService()) return;   // tracker shell: no stream fetches without a service
     const holder = $('d-streams');
-    holder.innerHTML = '<div class="muted">Finding streams…</div>';
+    holder.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span>Finding streams…</div>';
     const base = S.addons[0].url.replace(/\/$/, '');
     const type = sid.includes(':') ? 'series' : 'movie';
     const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 });
@@ -3757,7 +3858,7 @@ function discoverPickers() {
 async function discover() {
     discoverPickers();
     const token = ++dLoadToken;
-    const h = $('discover-rows'); h.innerHTML = '<div class="muted" style="padding:1rem 0">Loading…</div>';
+    const h = $('discover-rows'); h.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span></div>';
     const cat = dCats()[Math.min(dCatIx, dCats().length - 1)];
     // anime rows carry their own kind (Anime Movies is a movie row inside the anime panel)
     const kind = cat.kind || (dType === 'series' ? 'tv' : 'movie');
@@ -3966,7 +4067,7 @@ function profileManager() {
             use.textContent = (p.pic ? '' : (p.avatar || '👤') + '  ') + p.name + (p.kid ? (p.pin ? '  · KIDS 🔒' : '  · KIDS') : '');
             if (p.pic) { const im = document.createElement('span');
                 im.style.cssText = 'display:inline-block;width:1.7rem;height:1.7rem;border-radius:50%;vertical-align:middle;margin-right:.55rem;background-size:cover;background-position:center';
-                im.style.backgroundImage = `url("${String(p.pic).replace(/"/g, '%22')}")`; use.prepend(im); }
+                ckPicBg(im, p.pic); use.prepend(im); }
             use.onclick = () => kidGate(p.id, () => {
                 if (p.kid && p.pin) localStorage.setItem('ck-kidlock', p.id); else localStorage.removeItem('ck-kidlock');
                 switchProfile(p); ov.remove(); if (page !== 'home') nav('home'); });
@@ -4023,7 +4124,7 @@ function profileManager() {
         };
         const upBtn = document.createElement('button'); upBtn.className = 'ghost'; upBtn.textContent = '📷 Upload a photo';
         upBtn.onclick = () => file.click();
-        const artBtn = document.createElement('button'); artBtn.className = 'ghost'; artBtn.textContent = '🎬 Pick a face, show or movie';
+        const artBtn = document.createElement('button'); artBtn.className = 'ghost'; artBtn.textContent = 'Pick a face, show or movie';
         const art = document.createElement('div'); art.style.cssText = 'display:none;max-height:22rem;overflow-y:auto;text-align:left;margin:.3rem 0';
         const artRow = (title) => {
             const w = document.createElement('div'); w.style.display = 'none';
@@ -4035,7 +4136,7 @@ function profileManager() {
                 for (const it of items.slice(0, 40)) {
                     const b = document.createElement('button'); b.title = it.n;
                     b.style.cssText = 'flex:none;width:3.6rem;height:3.6rem;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer;background:#2C2649 center/cover';
-                    b.style.backgroundImage = `url("${it.u}")`;
+                    ckPicBg(b, it.u);
                     b.onclick = () => { pic = it.u; paintPrev(); [...art.querySelectorAll('button')].forEach(x => x.style.borderColor = 'transparent'); b.style.borderColor = '#fff'; };
                     st.appendChild(b);
                 }
@@ -4048,8 +4149,9 @@ function profileManager() {
                     .map(r => ({ n: r.name || r.title || '', u: 'https://image.tmdb.org/t/p/w185' + (r.profile_path || r.poster_path) }));
             } catch { return []; }
         };
-        const artQ = document.createElement('input'); artQ.placeholder = 'Search a character, show, movie or person — then press Enter';
+        const artQ = document.createElement('input'); artQ.placeholder = 'Search any character, show, movie or person — then press Enter';
         art.appendChild(artQ);
+        { const tip = document.createElement('div'); tip.textContent = 'Want a different picture? Search a name — like Jack Sparrow or Goku — to see more pictures of them.'; tip.style.cssText = 'font-size:.8rem;opacity:.7;margin:.3rem 0 .2rem'; art.appendChild(tip); }
         const artChars = artRow('Characters');
         const artRes = artRow('Shows, movies & people');
         // characters by name ("Jack Sparrow", "Goku") — TMDB can't search those, Wikipedia can
@@ -4075,14 +4177,26 @@ function profileManager() {
         artBtn.onclick = () => {
             art.style.display = art.style.display === 'none' ? '' : 'none';
             if (artLoaded) return; artLoaded = true;
+            // CHARACTERS FIRST (AJ Dec 26 "show characters and stuff on the default rows, not the
+            // movie posters"): server-built rows of character portraits lead; posters follow.
+            const charHold = document.createElement('div'); art.appendChild(charHold);
+            j(`${SERVICE}/tvapp/picrows.json`).then(d => {
+                const ord = ['Movie characters', 'Superheroes', 'TV characters', 'Cartoons', 'Animated movie characters', 'Anime characters', 'Game characters'];
+                const rs = (d?.rows || []).slice().sort((x, y) => (ord.indexOf(x.title) + 99) % 99 - (ord.indexOf(y.title) + 99) % 99);
+                for (const r of rs) {
+                    const fill = artRow(r.title);
+                    const el = art.lastElementChild; if (el && el !== charHold) charHold.appendChild(el);
+                    fill((r.items || []).map(x => ({ n: x.n, u: x.img })));
+                }
+            }).catch(() => {});
             for (const [t, path] of [
                 ['Popular faces', 'person/popular'],
                 ['Shows', 'trending/tv/week'],
                 ['Movies', 'trending/movie/week'],
                 ['Anime', 'discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_count.desc'],
                 ['Anime movies', 'discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_count.desc'],
-                ['Superheroes', 'discover/movie?with_keywords=9715&sort_by=popularity.desc'],
-                ['Cartoons', 'discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc'],
+                ['Superhero movies', 'discover/movie?with_keywords=9715&sort_by=popularity.desc'],
+                ['Cartoon shows', 'discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc'],
                 ['Kids & family', 'discover/tv?with_genres=10762&sort_by=popularity.desc&with_original_language=en'],
                 ['Animated movies', 'discover/movie?with_genres=16&sort_by=popularity.desc&with_original_language=en&certification_country=US&certification.lte=PG'],
                 ['Comedy', 'discover/tv?with_genres=35&with_original_language=en&sort_by=vote_count.desc'],
@@ -4285,7 +4399,7 @@ function renderSettings() {
     const body = $('settings-body');
     body.innerHTML = '';
     const G = {}; const ORDER = ['Account', 'Profile', 'Home', 'Live TV & Sports', 'Playback', 'Look', 'Notifications', 'Help & About'];
-    const ICON = { 'Account': '🔑', 'Profile': '👤', 'Home': '🏠', 'Live TV & Sports': '📺', 'Playback': '▶️', 'Look': '🎨', 'Notifications': '🔔', 'Help & About': '❓' };
+    const ICON = { 'Account': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12.65,10C11.83,7.67 9.61,6 7,6c-3.31,0 -6,2.69 -6,6s2.69,6 6,6c2.61,0 4.83,-1.67 5.65,-4H17v4h4v-4h2v-4H12.65zM7,14c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z"/></svg>', 'Profile': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,12c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4zM12,14c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z"/></svg>', 'Home': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>', 'Live TV & Sports': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M21 6h-7.59l3.29,-3.29L16 2l-4 4-4,-4-.71.71L10.59 6H3c-1.1 0,-2 .89,-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2,-.9 2,-2V8c0,-1.11,-.9,-2,-2,-2zm0 14H3V8h18v12zM9 10v8l7,-4z"/></svg>', 'Playback': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M8,5v14l11,-7z"/></svg>', 'Look': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,3c-4.97,0 -9,4.03 -9,9s4.03,9 9,9c0.83,0 1.5,-0.67 1.5,-1.5 0,-0.39 -0.15,-0.74 -0.39,-1.01 -0.23,-0.26 -0.38,-0.61 -0.38,-0.99 0,-0.83 0.67,-1.5 1.5,-1.5H16c2.76,0 5,-2.24 5,-5 0,-4.42 -4.03,-8 -9,-8zM6.5,12c-0.83,0 -1.5,-0.67 -1.5,-1.5S5.67,9 6.5,9 8,9.67 8,10.5 7.33,12 6.5,12zM9.5,8C8.67,8 8,7.33 8,6.5S8.67,5 9.5,5s1.5,0.67 1.5,1.5S10.33,8 9.5,8zM14.5,8c-0.83,0 -1.5,-0.67 -1.5,-1.5S13.67,5 14.5,5s1.5,0.67 1.5,1.5S15.33,8 14.5,8zM17.5,12c-0.83,0 -1.5,-0.67 -1.5,-1.5S16.67,9 17.5,9s1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5z"/></svg>', 'Notifications': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.89,2 2,2zM18,16v-5c0,-3.07 -1.64,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.63,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"/></svg>', 'Help & About': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,19h-2v-2h2v2zM15.07,11.25l-0.9,0.92C13.45,12.9 13,13.5 13,15h-2v-0.5c0,-1.1 0.45,-2.1 1.17,-2.83l1.24,-1.26c0.37,-0.36 0.59,-0.86 0.59,-1.41 0,-1.1 -0.9,-2 -2,-2s-2,0.9 -2,2H8c0,-2.21 1.79,-4 4,-4s4,1.79 4,4c0,0.88 -0.36,1.68 -0.93,2.25z"/></svg>' };
     const add = (cat, el) => { (G[cat] = G[cat] || []).push(el); return el; };
     // user card — avatar circle + who you are + access line
     const card = document.createElement('div'); card.className = 'user-card';

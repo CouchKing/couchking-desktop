@@ -137,7 +137,13 @@ function Guide2(root, opts) {
     this._load();
 
     // now-line / live-tint / detail progress ride the clock — one 30s tick (spec: "single 30s now tick")
-    this._tick = setInterval(() => { if (this.alive) { this.invalidate(); this._notifyCursor(true); } }, 30e3);
+    this._touchedAt = 0;
+    const touched = () => { this._touchedAt = Date.now(); };
+    for (const ev of ['keydown', 'pointerdown', 'wheel', 'touchmove']) this.root.addEventListener(ev, touched, { passive: true });
+    this._tick = setInterval(() => { if (this.alive) { this._keepUp(); this.invalidate(); this._notifyCursor(true); } }, 30e3);
+    this._onVis = () => { if (!this.alive) return document.removeEventListener('visibilitychange', this._onVis);
+        if (!document.hidden) this._keepUp(); };
+    document.addEventListener('visibilitychange', this._onVis);
 }
 
 Guide2.prototype = {
@@ -243,7 +249,7 @@ async _load() {
             fetch(o.gamesUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => {
                 if (this.alive && g && Array.isArray(g.sports)) { this.games = g; this._build(); }
             }).catch(() => {});
-        }, 60000);
+        }, 30000);   // 30s — scores keep closer to the real game (Dec 26)
     }
 },
 
@@ -267,7 +273,9 @@ _setDay(o) {
 _build(keepRowIndex) {
     const d = this.data; if (!d || !Array.isArray(d.channels)) return;
     const now = Date.now();
-    if (this.day === 0) this.dayStart = now - (now % HALF);
+    if (this.day === 0) { const was = this.dayStart; this.dayStart = now - (now % HALF);
+        // a refresh across the half hour keeps showing the same hours, it used to jump ahead by 30 minutes
+        if (was && was < this.dayStart && this.shiftPx > 0) this.shiftPx = Math.max(0, this.shiftPx - Math.round((this.dayStart - was) / 60e3 * this.pxPerMin)); }
     else { const dt = new Date(now + this.day * DAY); dt.setHours(6, 0, 0, 0); this.dayStart = dt.getTime(); }
     this.winEnd = this.dayStart + 24 * 3600e3;
     this.timelinePx = Math.round((this.winEnd - this.dayStart) / 60e3) * this.pxPerMin;
@@ -529,6 +537,16 @@ _ensureEntryVisible() {
     if (rr - this.shiftPx > laneW) target = (rr - l >= laneW) ? l : rr - laneW;
     if (l - target < 0) target = l;
     this.shiftPx = Math.max(0, Math.min(Math.round(target), this.maxShift()));
+},
+
+// STAYS CURRENT BY ITSELF (Dec 28, TV parity): untouched for a minute, the page rolls to the current half
+// hour and the lit show moves to what's on now. Looking ahead at later shows waits five minutes.
+_keepUp() {
+    if (this.day !== 0 || !this.data || !this.dayStart) return;
+    const now = Date.now(), left = this.dayStart + this.shiftPx / this.pxPerMin * 60e3;
+    if (now - this._touchedAt < (left > now ? 300e3 : 60e3)) return;
+    if (this.dayStart !== now - (now % HALF)) { this.shiftPx = 0; this._build(); }
+    this.snapToNow(true);
 },
 
 // jump time to now + cursor to the airing entry (the TV "BACK while scrolled away" snap)
@@ -895,7 +913,8 @@ _draw() {
                 if (x1 < this.chColW) continue;
                 if (x0 > w) break;
                 this._cell(ctx, x0, x1, y0,
-                    (p.s > now && this.opts.reminders && this.opts.reminders.has('cklive:' + c.id + ':' + p.s)) ? '🔔 ' + p.t : p.t, p.s,
+                    (p.s > now && this.opts.reminders && this.opts.reminders.has('cklive:' + c.id + ':' + p.s)) ? '🔔 ' + p.t
+                        : (p.e > now && p.e - now <= 60 * 60e3 && String(p.t).startsWith('📅 ')) ? '📅 Starts in ' + Math.ceil((p.e - now) / 60e3) + ' min · ' + String(p.t).slice(3) : p.t, p.s,
                     p.s <= now && p.e > now, p.e <= now,
                     focusRow && !this.inChannelCol && pi === this.curEntry, hovEntry === pi,
                     true, red, cellLive, cellLiveRed, cellFocus, focusStroke);
