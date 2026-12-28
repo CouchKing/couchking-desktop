@@ -1556,8 +1556,37 @@ function syncSig() {
     const p = pstate();
     return JSON.stringify([p.continue, p.cwlast, p.positions, p.watchlist, p.watchedIds, p.prefs, p.newEpsSeen]);
 }
-setInterval(async () => {
-    if (S.guest || !S.token || playing) return;
+// quick check every 15 s ("did another device change anything?"), the whole library only when the
+// answer changed, plus once a minute-and-a-bit as a net (Dec 28, AJ "whatever I do should sync")
+let _syncV = '', _syncAt = 0, _syncFavs = null, _syncBusy = false, _noVerUntil = 0;
+async function syncTick(now) {
+    if (S.guest || !S.token || playing || _syncBusy || (document.hidden && !now)) return;
+    _syncBusy = true;
+    try {
+        let ver = null;
+        if (Date.now() > _noVerUntil) {
+            const r = await fetch(`${SERVICE}/tvapp/ver?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&p=${encodeURIComponent(S.pid || '')}&k=${encodeURIComponent(S.subKey || '')}`).catch(() => null);
+            if (r && r.status === 404) _noVerUntil = Date.now() + 30 * 60e3;
+            if (r && r.ok) ver = await r.json().catch(() => null);
+        }
+        if (ver && Array.isArray(ver.favs)) syncFavs(ver.favs);
+        const gap = now ? 0 : !(ver && ver.v) ? 55e3 : ver.v === _syncV ? 90e3 : 0;
+        if (Date.now() - _syncAt < gap) return;
+        _syncAt = Date.now(); if (ver && ver.v) _syncV = ver.v;
+        await syncPull();
+    } finally { _syncBusy = false; }
+}
+// Live TV favorites of this profile changed somewhere else: the open guide follows
+function syncFavs(favs) {
+    const key = (S.pid || '') + '|' + [...favs].sort().join(','), was = _syncFavs;
+    _syncFavs = key;
+    if (!was || was === key || was.split('|')[0] !== (S.pid || '')) return;
+    try { _lvGuideBust(); if (page === 'livetv') livetvPage(); } catch {}
+}
+setInterval(() => syncTick(false), 15e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTick(true); });
+let epRepaint = null;   // the open show page: redraws its episode list + buttons
+async function syncPull() {
     const st = await acctJ(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}`);
     if (!st) return;
     S.state = st; applyAccountPrefs();
@@ -1572,6 +1601,8 @@ setInterval(async () => {
     if (sig === lastSyncSig) return;
     lastSyncSig = sig;
     if (page === 'home') { hero(pstate()); paintContinueRow(); }
+    if (page === 'library' && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '')) { try { library(); } catch {} }
+    try { epRepaint && epRepaint(); } catch {}
     // badge refresh IN PLACE (AJ Sep 17 "can't tell if watched/added unless i click"):
     // a state fetch that failed mid-load (server restart) left every tile badge-less
     // forever — patch eyes/checks onto existing tiles whenever fresh state lands
@@ -1590,7 +1621,7 @@ setInterval(async () => {
             want('badge-done', isDone, '');
         });
     } catch {}
-}, 60000);
+}
 
 // rail navigation: pages live side by side, rail icon marks the active one
 let page = 'home';
@@ -2982,6 +3013,7 @@ function seasons(meta) {
     sel.value = ss.includes(startSn) ? startSn : ss[0];
     sel.onchange = () => { seasonPick[cur.imdb] = +sel.value; paint(+sel.value); };
     paint(+sel.value);
+    epRepaint = () => { if (list.isConnected && list.offsetParent) { paint(+sel.value); } };
     // metahub-404 fallback (Sep 13, Bleach TYBW): paint first, then swap in TMDB stills if
     // metahub has none for this show, and repaint the open season in place
     fixEpThumbs(meta).then(ch => { if (ch) paint(+sel.value); }).catch(() => {});
