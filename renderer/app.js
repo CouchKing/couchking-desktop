@@ -1769,6 +1769,15 @@ function posterEl(t, opts = {}) {
 }
 // Clear a title's Continue-Watching entry + progress everywhere (server merge honors the
 // tombstones). Shared by the Continue-row ✕ AND the long-press "Clear Progress" action.
+// one episode's spot. When that was the last trace of the show (no spot in any episode, none watched) it leaves
+// Continue Watching too, same as the apps
+function clearEpisode(id, key) {
+    const st = pstate(), pos = st.positions || {};
+    delete pos[key]; st.removedTs = stamp(st.removedTs, 'pos:' + key);
+    const left = Object.keys(pos).some(k => k === id || k.startsWith(id + ':')) || (st.watchedIds || []).some(k => k.startsWith(id + ':'));
+    if (!left && (st.continue || []).some(x => x.id === id)) return clearProgress({ id });
+    pushAccount();
+}
 function clearProgress(t) {
     if (S.guest) return;
     const st = pstate();
@@ -3095,7 +3104,22 @@ function seasons(meta) {
     const lbl = document.createElement('div'); lbl.className = 'row-label'; lbl.textContent = 'Episodes';
     const sel = document.createElement('select');
     for (const sn of ss) { const o = document.createElement('option'); o.value = sn; o.textContent = 'Season ' + sn; sel.appendChild(o); }
-    bar.append(lbl, sel);
+    // the whole season at once, like the apps' "hold a season"
+    const all = document.createElement('button'); all.className = 'ghost season-all';
+    const outIds = () => eps.filter(x => x.season === +sel.value && x.released && new Date(x.released) <= new Date()).map(x => `${cur.imdb}:${x.season}:${x.episode}`);
+    const paintAll = () => { const ids = outIds(), w = new Set(pstate().watchedIds || []); all.hidden = !ids.length; all.textContent = ids.length && ids.every(k => w.has(k)) ? 'Mark season Unwatched' : 'Mark season Watched'; };
+    all.onclick = () => {
+        if (S.guest) return gate('Track watched episodes with a free account.');
+        const st = pstate(), ids = outIds(), w = new Set(st.watchedIds || []), on = !ids.every(k => w.has(k));
+        st.watchedIds = st.watchedIds || [];
+        for (const k of ids) {
+            if (on && !w.has(k)) { st.watchedIds.push(k); st.addedTs = stamp(st.addedTs, k); st.addedTs = stamp(st.addedTs, 'wt:' + k); }
+            if (!on) st.removedTs = stamp(st.removedTs, 'wt:' + k);
+        }
+        if (!on) { const off = new Set(ids); st.watchedIds = st.watchedIds.filter(k => !off.has(k)); }
+        epsChanged(cur.imdb); pushAccount(); paint(+sel.value);
+    };
+    bar.append(lbl, sel, all);
     const list = document.createElement('div');
     holder.replaceChildren(bar, list);
     const paint = (sn) => {
@@ -3103,7 +3127,7 @@ function seasons(meta) {
         const pos = st.positions || {};
         const watched = new Set(st.watchedIds || []);
         const doBlur = PREF('blur', false);
-        list.innerHTML = '';
+        list.innerHTML = ''; paintAll();
         for (const e of eps.filter(x => x.season === sn).sort((a, b) => a.episode - b.episode)) {
             const key = `${cur.imdb}:${e.season}:${e.episode}`;
             const [p, d] = String(pos[key] || '').split('|').map(Number);
@@ -3124,6 +3148,19 @@ function seasons(meta) {
             // Stremio-style: the episode click opens its own PAGE (facts + streams filling
             // in) — never a toast-and-wait, never streams dumped at the page bottom
             el.onclick = () => aired && episodePage(cur.t, meta, e);
+            // hold / right-click an episode: the same two choices as the apps
+            const epMenu = () => {
+                if (S.guest) return gate('Track watched episodes with a free account.');
+                const its = [];
+                if (aired) its.push({ icon: '👁', label: seen ? 'Mark as Unwatched' : 'Mark as Watched', onClick: () => { toggleEpWatched(key); paint(sn); } });
+                if (pct > 0 || pos[key]) its.push({ icon: '↺', label: 'Clear Episode Progress', onClick: () => { clearEpisode(cur.imdb, key); paint(sn); } });
+                if (its.length) openSheet(`S${e.season} E${e.episode} • ${e.name || ''}`, its);
+            };
+            el.oncontextmenu = (ev) => { ev.preventDefault(); epMenu(); };
+            let hold = 0, held = false;
+            el.addEventListener('touchstart', () => { held = false; hold = setTimeout(() => { held = true; epMenu(); }, 550); }, { passive: true });
+            for (const k of ['touchmove', 'touchend', 'touchcancel']) el.addEventListener(k, () => clearTimeout(hold), { passive: true });
+            el.addEventListener('click', (ev) => { if (held) { held = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
             el.querySelector('.ep-dl')?.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 downloadFor(key, `${meta.name} S${e.season}E${e.episode}`, meta);
