@@ -3773,7 +3773,7 @@ ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = fal
                     if (nextAired) st.cwlast[p.imdb] = `${p.imdb}:${nextAired.season}:${nextAired.episode}`;   // resume next aired, blank bar
                     else if (after[0]) st.cwlast[p.imdb] = `${p.imdb}:${after[0].season}:${after[0].episode}`;   // an upcoming episode is pending → point at it
                     // that was the newest episode out: the SHOW gets the eye, dated, so every device and poster has it (Dec 29)
-                    if (!after.some(x => !x.released || new Date(x.released) <= new Date())) {
+                    if (!after.some(x => +x.season === +p.s || !x.released || new Date(x.released) <= new Date())) {   // more of this season still to come = not finished (AJ Dec 29)
                         st.watchedTitles = [{ id: p.imdb, type: 'series', name: cur.meta.name || p.label, poster: cur.meta.poster || '' },
                             ...(st.watchedTitles || []).filter(x => x.id !== p.imdb)];
                         if (!st.watchedIds.includes(p.imdb)) st.watchedIds.push(p.imdb);
