@@ -261,9 +261,13 @@ select:focus, select:hover { border-color:var(--accent); }
                          color:#fff; font-weight:800; font-size:2.4rem; text-align:center;
                          padding:.15em .6em; border-radius:14px; background:rgba(0,0,0,.4);
                          z-index:6; pointer-events:none; display:none; }
-/* Skip intro — pill inside the learned window, bottom-left like the TV player;
+/* Skip intro — bottom-right like the TV app, just above the icons, down in the corner once they fade;
    Dismiss beside it hides the pill for the window (AJ Oct 15) */
-#web-player .wp-skiprow { position:absolute; left:2rem; bottom:170px; display:flex; gap:.5rem; align-items:center; }
+#web-player .wp-skiprow { position:absolute; right:calc(1.5rem + env(safe-area-inset-right)); bottom:var(--wpb,150px); display:flex; gap:.5rem; align-items:center; transition:bottom .25s; }
+#web-player .wp-ui.idle ~ .wp-skiprow, #web-player .wp-ui.idle ~ .wp-next { bottom:calc(1.75rem + env(safe-area-inset-bottom)); }
+#web-player .wp-skiprow:has(~ .wp-next:not(.hidden)) { margin-bottom:125px; }
+#web-player:has(.wp-ui:not(.idle)) .wp-cue { bottom:max(9vh, var(--wpb,9vh)); }
+#web-player.staged .wp-skiprow, #web-player.staged .wp-next { display:none; }
 #web-player .wp-skip { background:#241F3DE6; color:#fff;
                        border:1px solid #FFFFFF3A; font-weight:800; padding:.7rem 1.3rem; border-radius:99px;
                        font-size:1rem; box-shadow:0 3px 14px #000A; }
@@ -271,14 +275,21 @@ select:focus, select:hover { border-color:var(--accent); }
 #web-player .wp-skipx { background:#241F3DB0; color:#CFC9EE; border:1px solid #FFFFFF22; font-weight:700;
                         padding:.7rem 1.1rem; border-radius:99px; font-size:.95rem; box-shadow:0 3px 14px #000A; }
 #web-player .wp-skipx:hover { background:#241F3D; color:#fff; }
-/* UP NEXT card — slides in at credits time, never interrupts */
-#web-player .wp-next { position:absolute; right:2rem; bottom:170px; background:#16132AF0; border:1px solid #37315C;
-                       border-radius:14px; padding:1rem 1.2rem; max-width:340px; box-shadow:0 6px 26px #000C; }
-#web-player .wp-next .wpn-tag { color:var(--muted); font-size:.72rem; font-weight:900; letter-spacing:.1em; }
-#web-player .wp-next .wpn-title { color:#fff; font-weight:800; margin:.3rem 0 .7rem; }
-#web-player .wp-next .wpn-btns { display:flex; gap:.5rem; }
-#web-player .wp-next .wpn-play { background:var(--accent); color:#fff; font-weight:800; padding:.55rem 1rem; border-radius:10px; }
-#web-player .wp-next .wpn-dismiss { background:#241F3D; color:#fff; font-weight:700; padding:.55rem 1rem; border-radius:10px; }
+/* UP NEXT card — the TV app's: small, picture on the left, bottom-right; never interrupts */
+#web-player .wp-next { position:absolute; right:calc(1.5rem + env(safe-area-inset-right)); bottom:var(--wpb,150px); background:#1B1830E6;
+                       border-radius:14px; padding:10px; width:400px; max-width:calc(100% - 2rem); box-sizing:border-box; box-shadow:0 6px 26px #000C;
+                       display:grid; grid-template-columns:150px minmax(0,1fr); column-gap:12px; align-content:center; transition:bottom .25s; }
+#web-player .wp-next.hidden { display:none; }
+#web-player .wp-next .wpn-img { grid-row:1 / 4; width:150px; height:84px; object-fit:cover; border-radius:8px; background:#241F3D; align-self:center; }
+#web-player .wp-next > :not(.wpn-img) { grid-column:2; }
+#web-player .wp-next .wpn-tag { color:var(--muted); font-size:.68rem; font-weight:900; letter-spacing:.14em; }
+#web-player .wp-next .wpn-title { color:#fff; font-size:.9rem; font-weight:700; line-height:1.25; margin:.2rem 0 .45rem; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+#web-player .wp-next .wpn-btns { display:flex; gap:.4rem; }
+#web-player .wp-next .wpn-play { background:#fff; color:#0C0C14; font-size:.82rem; font-weight:800; padding:.42rem .9rem; border-radius:99px; }
+#web-player .wp-next .wpn-play:hover { background:var(--accent); color:#fff; }
+#web-player .wp-next .wpn-dismiss { background:transparent; color:#fff; font-size:.82rem; font-weight:600; padding:.42rem .7rem; border-radius:99px; }
+#web-player .wp-next .wpn-dismiss:hover { background:#FFFFFF22; }
+@media (max-width:640px) { #web-player .wp-next { right:1rem; grid-template-columns:120px minmax(0,1fr); width:360px; } #web-player .wp-next .wpn-img { width:120px; height:68px; } #web-player .wp-skiprow { right:1rem; } }
 /* Info panel */
 #web-player .wp-infobox { position:absolute; top:76px; right:1.2rem; background:#16132ADD; border:1px solid #37315C;
                           border-radius:12px; padding:.8rem 1rem; color:#d8d5ea; font-size:.85rem; font-weight:700;
@@ -975,3 +986,19 @@ html.has-sess #view-auth { display: none; }
 #hero:empty { background:linear-gradient(110deg,#17132A 30%,#231D40 50%,#17132A 70%); background-size:220% 100%; animation:ckhold 1.6s linear infinite; }
 @keyframes ckhold { from { background-position:120% 0; } to { background-position:-100% 0; } }
 @media (prefers-reduced-motion:reduce) { #hero:empty { animation:none; } }
+.srow-select{background:#2C2649;color:#fff;border:0;border-radius:8px;padding:7px 10px;font:inherit;font-size:.95rem;cursor:pointer}
+/* "Are you still watching?": same look as the loading screen */
+#ck-staywatch { position:fixed; inset:0; z-index:100000; background:#0B0912; overflow:hidden; color:#fff; }
+#ck-staywatch .sw-art, #ck-staywatch .sw-shade { position:absolute; inset:0; background-size:cover; background-position:center 20%; }
+#ck-staywatch .sw-shade { background:radial-gradient(circle at center,#000000A6,transparent 62%),linear-gradient(#0B09128C,#0B0912A6,#0B0912F2); }
+#ck-staywatch .sw-mid { position:absolute; inset:0; padding:0 20px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:12px; text-shadow:0 0 8px #000; }
+#ck-staywatch img { max-width:min(360px,70vw); max-height:120px; object-fit:contain; }
+#ck-staywatch .sw-name { font-size:1.8rem; font-weight:900; }
+#ck-staywatch .sw-q { font-size:1.6rem; font-weight:800; margin-top:8px; }
+#ck-staywatch .sw-next { color:#DCD8EE; font-size:1.05rem; }
+#ck-staywatch .sw-row { display:flex; gap:14px; margin-top:14px; }
+#ck-staywatch button { width:min(180px,42vw); height:50px; border:3px solid transparent; border-radius:99px; color:#fff; font:inherit; font-weight:700; cursor:pointer; background-clip:padding-box; transition:transform .12s; }
+#ck-staywatch .sw-keep { background-color:var(--accent); } #ck-staywatch .sw-done { background-color:#2C2649D9; }
+#ck-staywatch button:focus, #ck-staywatch button:hover { border-color:#fff; outline:none; transform:scale(1.05); }
+#ck-staywatch .sw-left { color:#B9B3D3; font-size:.9rem; margin-top:8px; font-variant-numeric:tabular-nums; }
+.kid-set .ck-ask-card{max-height:92vh;overflow:auto}

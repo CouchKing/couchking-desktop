@@ -113,7 +113,7 @@
                        recapFromMs = -1, recapToMs = -1, creditsAtMs = 0, refetchMarkers = null,
                        afterCredits = [],
                        localFile = '', inlineSubs = [],
-                       nextLabel = '', hasNext = false, autonext = true }, hooks = null) {
+                       nextLabel = '', nextImg = '', nextArt = '', hasNext = false, autonext = true }, hooks = null) {
             closePlayer(false);
             engine = 'web';
             const SVC = await service();
@@ -142,16 +142,11 @@
                     <button class="wp-btn wp-corner wp-pip" title="Pop out">${ckIc('pip')}</button>
                     <button class="wp-btn wp-corner wp-cast" title="Cast">${ckIc('cast')}</button>
                   </div>
-                  <div class="wp-skiprow hidden"><button class="wp-skip">Skip intro ⏭</button><button class="wp-skipx">Dismiss</button></div>
                   <div class="wp-shuttle hidden"></div>
                   <div class="wp-center">
                     <button class="wp-btn wp-rew">${ckIc('rew')}</button>
                     <button class="wp-btn wp-pp">${ckIc('pause')}</button>
                     <button class="wp-btn wp-fwd">${ckIc('ffwd')}</button>
-                  </div>
-                  <div class="wp-next hidden">
-                    <div class="wpn-tag">UP NEXT</div><div class="wpn-title"></div>
-                    <div class="wpn-btns"><button class="wpn-play">▶ Play now</button><button class="wpn-dismiss">Dismiss</button></div>
                   </div>
                   <div class="wp-bottom">
                     <div class="wp-bar"><div class="wp-fill"></div><div class="wp-dot"></div></div>
@@ -174,11 +169,16 @@
                   <div class="wp-infobox hidden"></div>
                   <div class="wp-hint hidden">Trouble playing? Some formats need the free desktop app —
                     <a href="https://couchking.app/downloads" target="_blank">couchking.app/downloads</a></div>
-                </div>`;
+                </div>
+                  <div class="wp-skiprow hidden"><button class="wp-skip">Skip intro ⏭</button><button class="wp-skipx">Dismiss</button></div>
+                  <div class="wp-next hidden"><img class="wpn-img" alt="">
+                    <div class="wpn-tag">UP NEXT</div><div class="wpn-title"></div>
+                    <div class="wpn-btns"><button class="wpn-play">▶ Play now</button><button class="wpn-dismiss">Dismiss</button></div>
+                  </div>`;   // these two sit OUTSIDE the fading controls: a still mouse used to hide them (Dec 29)
             // title big, episode on its own line under it (TV parity, Dec 28)
-            const tm = /^(.*?)\s+S(\d+)E(\d+)(?:\s+[—·-]\s+(.*))?$/.exec(title || '');
+            const tm = /^(.*?)\s+S(\d+) ?E(\d+)(?:\s+[—·•-]\s+(.*))?$/.exec(title || '');
             player.querySelector('.wp-title').textContent = tm ? tm[1] : (title || '');
-            player.querySelector('.wp-sub').textContent = tm ? `Season ${+tm[2]}, Episode ${+tm[3]}` + (tm[4] ? `  ·  ${tm[4]}` : '') : '';
+            player.querySelector('.wp-sub').textContent = tm ? `S${+tm[2]} E${+tm[3]}` + (tm[4] ? ` • ${tm[4]}` : '') : '';
             const v = player.querySelector('video');
             // LOADING / GETTING-READY SCREEN + BUFFER CIRCLE (Dec 28, same as the TV app): the page used to
             // sit black until the first picture. Gone the moment anything plays; the getting-ready version
@@ -196,14 +196,14 @@
                     const lg = new Image(); lg.alt = '';
                     lg.onload = () => nm.replaceWith(lg);
                     lg.src = `https://images.metahub.space/logo/medium/${idm[1]}/img`;
-                    if (idm[2]) stage.querySelector('.wps-head').textContent = `Season ${idm[2]}, Episode ${idm[3]}`;
+                    if (idm[2]) stage.querySelector('.wps-head').textContent = `S${+idm[2]} E${+idm[3]}` + (tm && tm[4] ? ` • ${tm[4]}` : '');
                 }
                 stageOn(true);
             }
             const stageWait = (txt, pct) => {
                 stage.classList.add('wait'); stage.classList.toggle('pct', pct > 0);
                 stage.querySelector('.wps-bar > div').style.width = Math.min(100, Math.max(1, pct)) + '%';
-                stage.querySelector('.wps-head').textContent = idm && idm[2] ? `Getting Season ${idm[2]}, Episode ${idm[3]} ready` : 'Getting this movie ready';
+                stage.querySelector('.wps-head').textContent = idm && idm[2] ? `Getting S${+idm[2]} E${+idm[3]} ready` : 'Getting this movie ready';
                 stageOn(true);
             };
             let spinT = 0;
@@ -601,6 +601,10 @@
             const skipRow = player.querySelector('.wp-skiprow');
             const nextCard = player.querySelector('.wp-next');
             player.querySelector('.wpn-title').textContent = nextLabel || '';
+            // the next episode's own picture; the show's art when it has none or it would be a spoiler
+            const nImg = player.querySelector('.wpn-img');
+            nImg.onerror = () => { if (nextArt && nImg.src !== nextArt) nImg.src = nextArt; else nImg.style.display = 'none'; };
+            if (nextImg || nextArt) nImg.src = nextImg || nextArt; else nImg.style.display = 'none';
             skipBtn.onclick = () => {
                 if (state.skipMode === 'after' && state.pendingAfter > 0) {
                     skipRow.classList.add('hidden'); seekTo(state.pendingAfter / 1000);
@@ -684,10 +688,16 @@
                         const pct = Math.floor(st.pct || 0), eta = st.etaSec || -1;
                         const spd = st.speedBps > 50000 ? ` · ${(st.speedBps * 8 / 1e6).toFixed(1)} Mbps` : '';
                         if (pct >= 85 || (eta >= 0 && eta <= 20)) wait = 2000;
+                        // everything was tried (Dec 28): this url now answers with the "sorry" message
+                        if (st.sorry) {
+                            if (sEl) { sEl.textContent = ''; sEl.style.display = 'none'; }
+                            if (cachingClip) armNoticeProbe(0, true);
+                            return;
+                        }
                         const txt =
                             st.state === 'ready' ? '100% · starting…'
                           : st.state === 'finishing' ? '100% · finishing up…'
-                          : st.state === 'rescuing' ? 'grabbing a different copy…'
+                          : st.state === 'rescuing' ? 'Trying a better copy…'
                           : (st.state === 'stalled' || eta > 1800) ? `${pct}% · finding a faster copy`
                           : st.state === 'caching' ? `${pct}%` + spd
                               + (eta > 0 && eta <= 120 ? ` · ${eta}s` : eta > 120 ? ` · ${Math.round(eta / 60)} min` : '')
@@ -700,7 +710,7 @@
                 };
                 tick();
             }
-            function armNoticeProbe(ms = 20000) {
+            function armNoticeProbe(ms = 20000, sorry = false) {
                 if (!state) return;
                 clearTimeout(state.noticeT);
                 state.noticeT = setTimeout(async () => {
@@ -716,7 +726,7 @@
                         }
                     } catch (e) {}   // cross-origin final hop (real CDN file, no CORS) = not a notice
                     if (!state || !state.notice) return;
-                    if (fin && NOTICE_RX.test(fin)) { armNoticeProbe(); return; }   // still blocked — keep waiting
+                    if (fin && NOTICE_RX.test(fin) && !(sorry && /ck-nostream/.test(fin))) { armNoticeProbe(); return; }   // still blocked — keep waiting
                     // the URL serves the real stream now — restore the chrome and rejoin where
                     // the viewer meant to be; if it's somehow STILL short, the re-probe re-flags
                     state.notice = false;
@@ -731,7 +741,7 @@
                         const d2 = JSON.parse(t || '{}');
                         if (state) { state.dur = d2.duration || 0; paint(); maybeNotice(); }
                     }).catch(() => {});
-                    seekTo(state.resumeSec || 0);
+                    seekTo(sorry ? 0 : (state.resumeSec || 0));
                     v.play().catch(() => {});
                 }, ms);
             }
@@ -773,7 +783,7 @@
                     // episode's own last subtitle cue → family's learned credits clicks
                     const subsLead = state.lastCue > 0 ? state.dur - state.lastCue - 2 : -1;
                     // exact end-credits chapter from the served file (Oct 16) beats everything
-                    const exactLead = creditsAtMs > 0 ? state.dur - creditsAtMs / 1000 : -1;
+                    const exactLead = creditsAtMs > 0 && creditsAtMs / 1000 >= state.dur * 0.85 ? state.dur - creditsAtMs / 1000 : -1;   // earlier than that is a wrong guess (Android rule)
                     // card pops where the credits START, not early (AJ Oct 15 "right at the
                     // end almost"): the server already biases learned clicks 30s early, so
                     // the old client +30s stacked into "minutes early". No signal at all =
@@ -997,6 +1007,7 @@
             let hideT = null;
             const wake = () => {
                 ui.classList.remove('idle');
+                player.style.setProperty('--wpb', (player.querySelector('.wp-bottom').offsetHeight + 10) + 'px');   // Skip / Up Next / captions sit just above the icons
                 clearTimeout(hideT);
                 hideT = setTimeout(() => !v.paused && ui.classList.add('idle'), 3000);
             };
