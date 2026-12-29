@@ -1717,6 +1717,13 @@ const IMG = (p, w = 342) => p ? (p.startsWith('http') ? p : `https://image.tmdb.
 // by imdb id — so id-only matching left every TMDB home tile badge-less (AJ Sep 18: "homepage
 // doesn't have watched/library marks on anything"). Fall back to name+type, which BOTH the
 // watchlist and watchedTitles carry, so existing marks light up without any re-marking.
+// A watched show with an episode that came out after it was marked takes its eye off until they're caught up again
+// (AJ Dec 29). Only the picture changes: the mark itself is kept. Same rule on Android and Apple.
+function eyeOff(st, id) {
+    loadCwBoosts();
+    const at = +((st.addedTs || {})['wt:' + id] || 0);
+    return at > 0 && (newEpAirCache[id] || 0) > at;
+}
 function markState(t) {
     const st = pstate();
     const nm = (t.name || '').toLowerCase().trim();
@@ -1725,7 +1732,8 @@ function markState(t) {
     const wt = st.watchedTitles || [];
     const nameHit = (arr) => nm && arr.some(x => (x.name || '').toLowerCase().trim() === nm && (!x.type || !ty || x.type === ty));
     const inList = (t.id ? wl.some(x => x.id === t.id) : false) || nameHit(wl);
-    const isDone = (t.id ? (st.watchedIds || []).includes(t.id) : false) || nameHit(wt);
+    const same = t.id ? null : wt.find(x => nm && (x.name || '').toLowerCase().trim() === nm && (!x.type || !ty || x.type === ty));
+    const isDone = ((t.id ? (st.watchedIds || []).includes(t.id) : false) || nameHit(wt)) && !eyeOff(st, t.id || same?.id);
     return { inList, isDone };
 }
 function posterEl(t, opts = {}) {
@@ -2047,10 +2055,37 @@ function saveCwBoosts() {
         localStorage.setItem(_cwBoostKey(), JSON.stringify(out));
     } catch {}
 }
+// one request for many shows' episode dates, instead of one each
+const slimMeta = {};
+async function primeEps(ids) {
+    ids = ids.filter(id => /^tt\d+$/.test(id) && !(id in newEpCache));
+    if (ids.length < 3) return;
+    for (let i = 0; i < ids.length; i += 100) try {
+        const eps = (await j(`${SERVICE}/ckmeta/batch?ids=${ids.slice(i, i + 100).join(',')}`))?.eps || {};
+        for (const [id, videos] of Object.entries(eps)) {
+            if (!videos.length) continue;
+            const m = { id, videos };
+            // the streaming-day shift only matters around an air date
+            slimMeta[id] = videos.some(v => Math.abs(Date.now() - Date.parse(v.released)) < 10 * 864e5) ? await airShift(m) : m;
+        }
+    } catch {}
+    setTimeout(() => { for (const id of ids) delete slimMeta[id]; }, 5 * 60e3);
+}
+// watched shows outside Continue Watching: did anything come out since? Their eye follows
+let _eyesAt = 0, _eyesPid = '';
+async function refreshEyes() {
+    if (S.guest || (_eyesPid === S.pid && Date.now() - _eyesAt < 30 * 60e3)) return;
+    _eyesPid = S.pid; _eyesAt = Date.now();
+    const who = S.pid, ids = [...new Set((pstate().watchedTitles || []).filter(t => t.type === 'series').map(t => t.id))].filter(id => !(id in newEpCache)).slice(0, 80);
+    if (!ids.length) return;
+    await primeEps(ids);
+    for (const id of ids) { if (who !== S.pid) return; if (slimMeta[id] || ids.length < 3) await newEpisodeCount(id); }
+    saveCwBoosts(); repaintBadges();
+}
 async function newEpisodeCount(titleId) {
     if (titleId in newEpCache) return newEpCache[titleId];
     const st = pstate();
-    const meta = await airShift((await j(ckMeta('series', titleId)))?.meta);
+    const meta = slimMeta[titleId] || await airShift((await j(ckMeta('series', titleId)))?.meta);
     const eps = (meta?.videos || []).filter(v => v.season > 0)
         .sort((a, b) => a.season - b.season || a.episode - b.episode);
     if (!eps.length) { newEpAirCache[titleId] = 0; return (newEpCache[titleId] = 0); }
@@ -2074,7 +2109,7 @@ async function newEpisodeCount(titleId) {
         // not") — badge counts episodes aired AFTER the show was added, same as the TV app
         // the library's own stamp first (the bare one also moves on a watched mark); saved before dates
         // were kept = what aired in the last two weeks is what's new
-        const addedAt = +((st.addedTs || {})['wl:' + titleId] || (st.addedTs || {})[titleId] || 0) || Date.now() - 14 * 86400000;
+        const addedAt = Math.max(+((st.addedTs || {})['wl:' + titleId] || (st.addedTs || {})[titleId] || 0), +((st.addedTs || {})['wt:' + titleId] || 0)) || Date.now() - 14 * 86400000;
         const freshAdd = eps.filter(e => aired(e) && e.released && +new Date(e.released) > addedAt);
         const nA = Math.min(9, freshAdd.length);
         newEpAirCache[titleId] = nA ? Math.max(...freshAdd.map(e => +new Date(e.released))) : 0;
@@ -2099,7 +2134,10 @@ async function newEpisodeCount(titleId) {
     return (newEpCache[titleId] = dismissed ? 0 : n);
 }
 // a watched mark or a finished episode changed what counts as new for this show: work it out again
-function epsChanged(id) { delete newEpCache[id]; delete newEpAirCache[id]; }
+function epsChanged(id) {
+    delete newEpCache[id]; delete newEpAirCache[id];
+    if (/^tt\d+$/.test(id)) setTimeout(() => newEpisodeCount(id).then(() => { saveCwBoosts(); repaintBadges(); }).catch(() => {}), 50);
+}
 // opening a show's page clears its badge NUMBER — record the latest aired key as seen
 // (merged by MAX across devices, exactly like the Firestick). The air-time order boost
 // (newEpAirCache) is deliberately NOT touched: the show keeps its CW position until the
@@ -2296,8 +2334,10 @@ function paintContinueRow() {
     // "+N new episodes" pass — recomputes counts + air boosts, then repaints ONLY if the
     // order or a badge actually changed (no flicker when nothing moved)
     (async () => {
+        await primeEps(cont.filter(x => x.type === 'series').map(x => x.id));
         for (const t of cont.filter(x => x.type === 'series')) await newEpisodeCount(t.id);
         saveCwBoosts();
+        setTimeout(() => refreshEyes().catch(() => {}), 6000);
         if (rowSig() !== sig0 && cwHolderEl.isConnected) {
             cwHolderEl.innerHTML = '';
             if (bumped().length) addRow('Continue Watching', bumped().map(t => ({ ...t })),
@@ -3004,7 +3044,7 @@ async function detail(t) {
     const paintBtns = () => {
         const st = pstate();
         $('d-list').textContent = (st.watchlist || []).some(x => x.id === imdb) ? '✓ In My List' : '+ My List';
-        $('d-watched').textContent = (st.watchedIds || []).includes(imdb) ? 'Watched' : 'Mark watched';
+        $('d-watched').textContent = (st.watchedIds || []).includes(imdb) && !eyeOff(st, imdb) ? 'Watched' : 'Mark watched';
         const rv = ((st.ratings || {})[imdb] || {}).v || 0;
         $('d-up').innerHTML = rv === 1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M1,21h4V9H1V21zM23,10c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.59,7.59C7.22,7.95 7,8.45 7,9v10c0,1.1 0.9,2 2,2h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05c0.09,-0.23 0.14,-0.47 0.14,-0.73V10z"/></svg> Liked' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M9,21h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05C22.95,12.5 23,12.26 23,12v-2c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.58,7.59C7.22,7.95 7,8.45 7,9v10C7,20.1 7.9,21 9,21zM9,9l4.34,-4.34L12,10h9v2l-3,7H9V9zM1,9h4v12H1z"/></svg>';
         $('d-down').innerHTML = rv === -1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.59,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM19,3v12h4V3H19z"/></svg> Not for me' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.58,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM15,15l-4.34,4.34L12,14H3v-2l3,-7h9V15zM19,3h4v12h-4z"/></svg>';
@@ -4083,16 +4123,13 @@ function library() {
         if (libSort === 'A–Z') list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         else if (libSort === 'Z–A') list = [...list].sort((a, b) => (b.name || '').localeCompare(a.name || ''));
         else if (libSort === 'Watched') list = list.filter(t => watched.has(t.id));
-        else if (libSort === 'Unwatched') list = list.filter(t => !watched.has(t.id));
+        else if (libSort === 'Unwatched') list = list.filter(t => !watched.has(t.id) || eyeOff(st, t.id));
         // Recent = natural order (most-recent adds first)
         // "Hide watched titles" (Settings) — drop fully-watched movies and caught-up shows
         // from the grid. Movies = marked watched; shows = at least one episode watched AND
         // no new/unwatched episodes left (counts==0, only known after the async re-paint).
         const hideWatched = PREF('hidewatched', false);
-        const epWatched = (id) => (st.watchedIds || []).some(k => String(k).startsWith(id + ':'));
-        const isFullyWatched = (t, counts) => t.type === 'series'
-            ? (!!counts && epWatched(t.id) && (counts[t.id] || 0) === 0)
-            : watched.has(t.id);
+        const isFullyWatched = (t) => watched.has(t.id) && !eyeOff(st, t.id);   // same rule as the eye, on every app
         const paint = (counts) => {
             gridHolder.innerHTML = '';
             let shown = list;
@@ -4127,6 +4164,7 @@ function library() {
         paint(null);
         // new-episode counts land async and re-paint with badges (and power the filter)
         const counts = {};
+        await primeEps(list.filter(t => t.type === 'series').map(t => t.id));
         await Promise.all(list.filter(t => t.type === 'series').map(async t => { counts[t.id] = await newEpisodeCount(t.id); }));
         if ($('library-body') === body && (Object.values(counts).some(c => c > 0) || libSort === 'New episodes')) paint(counts);
     };
@@ -4438,6 +4476,13 @@ function toggleList(t) {
 }
 function toggleWatchedTitle(t) {
     const st = pstate(); st.watchedIds = st.watchedIds || []; st.watchedTitles = st.watchedTitles || [];
+    // its eye was off for a new episode: this press marks it watched AGAIN, it doesn't take the mark away
+    if (st.watchedIds.includes(t.id) && eyeOff(st, t.id)) {
+        const old = st.addedTs['wt:' + t.id], now = Date.now();
+        for (const x of st.watchedIds) if (x.startsWith(t.id + ':') && st.addedTs['wt:' + x] === old) st.addedTs['wt:' + x] = now;
+        st.addedTs[t.id] = now; st.addedTs['wt:' + t.id] = now;
+        epsChanged(t.id); markShowEpisodes(st, t.id, true); pushAccount(); return true;
+    }
     const has = st.watchedIds.includes(t.id);
     if (has) { st.watchedIds = st.watchedIds.filter(x => x !== t.id); st.watchedTitles = st.watchedTitles.filter(x => x.id !== t.id); st.removedTs = stamp(st.removedTs, 'wt:' + t.id); }
     else { st.watchedIds.push(t.id); st.watchedTitles.unshift({ id: t.id, type: t.type, name: t.name, poster: t.poster || '' }); st.addedTs = stamp(st.addedTs, t.id); st.addedTs = stamp(st.addedTs, 'wt:' + t.id); }
@@ -4662,8 +4707,8 @@ function renderSettings() {
         () => SETPREF('titles', !PREF('titles', true))));
     add('Look', toggleRow('Blur unwatched episode images', () => PREF('blur', false),
         () => SETPREF('blur', !PREF('blur', false))));
-    add('Notifications', toggleRow('New episode notifications', () => PREF('notifnew', true),
-        () => SETPREF('notifnew', !PREF('notifnew', true))));
+    add('Notifications', toggleRow('New episode notifications', () => PREF('notifnew', false),
+        () => SETPREF('notifnew', !PREF('notifnew', false))));
     add('Help & About', settingRow('Addons',
         S.guest ? 'sign in to add' : `${S.addons.length} added`, () => addonsPage()));
     add('Help & About', settingRow('Legal & About', '', () => aboutPage()));

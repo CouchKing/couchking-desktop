@@ -1,7 +1,7 @@
 {
   "name": "couchking-desktop",
   "productName": "CouchKing",
-  "version": "0.9.91",
+  "version": "0.9.92",
   "description": "CouchKing for Windows and macOS",
   "main": "main.js",
   "scripts": {
