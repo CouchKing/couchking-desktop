@@ -17,6 +17,44 @@ const APPVER = () => (ck.platform === 'web' ? 'web' : 'desktop') + '-0.9';
 // the app is a NEUTRAL TRACKER SHELL until an account with an assigned service signs in
 // (guests and key-less accounts browse + track + see where-to-watch; no stream buttons)
 const hasService = () => !S.guest && S.addons.length > 0;
+// PLAN MESSAGES (AJ Dec 30): only for people who had a plan. It ran out, or it doesn't include this = say so and where
+// to subscribe, with the email it has to be. Never had one, or access was taken away = the plain app, none of this.
+const planOver = () => !S.guest && !!S.access?.expires && S.access.daysLeft < 0;
+const JOIN = 'couchking.app/join';
+const PLAN = {   // title, what to do, before the link, button
+    over: ['Your subscription ended', 'Subscribe to keep watching.', 'Subscribe at', 'Subscribe'],
+    live: ['Live TV isn’t part of your plan', 'Add it any time and it shows up here.', 'Add it at', 'Add to my plan'],
+    stream: ['Movies and shows aren’t part of your plan', 'Add them any time and they show up here.', 'Add them at', 'Add to my plan'],
+    many: ['Too many devices', 'Every device on your plan is in use. Stop one, then press play again.', 'Need more? Add devices at', 'Add devices'],
+};
+const joinHref = () => 'https://couchking.app/join' + (S.access?.own === false || !S.email ? '' : '#e=' + encodeURIComponent(S.email));
+/** The one look for all of them: logo, what's up, where to go, and the email it has to be (AJ Dec 30). */
+function planCard(kind, onClose) {
+    const [t, what, at, go] = PLAN[kind], el = document.createElement('div'); el.className = 'ck-plan';
+    el.innerHTML = `<img src="logo.png" alt=""><b>${t}</b><p>${what}</p><p class="at">${at} <a target="_blank" rel="noopener">${JOIN}</a></p><p class="em"></p><div class="bt"></div>`;
+    const em = el.querySelector('.em');
+    if (S.access?.own === false || !S.email) em.textContent = 'Use the same email as before';
+    else { em.textContent = 'Use the same email '; const x = document.createElement('span'); x.textContent = S.email; em.appendChild(x); }
+    const a = document.createElement('a'); a.className = 'go'; a.textContent = go; a.target = '_blank'; a.rel = 'noopener';
+    a.href = el.querySelector('.at a').href = joinHref();
+    // desktop: the system browser, not a new app window (ck.openExternal; on the web it is window.open)
+    for (const x of [a, el.querySelector('.at a')]) x.onclick = (ev) => { ev.preventDefault(); ck.openExternal(joinHref()); };
+    const bt = el.querySelector('.bt');
+    if (onClose) { const ok = document.createElement('button'); ok.textContent = kind === 'many' ? 'OK' : 'Not now'; ok.onclick = onClose; bt.append(...(kind === 'many' ? [ok, a] : [a, ok])); if (kind === 'many') { ok.className = 'go'; a.className = ''; } }
+    else bt.append(a);
+    return el;
+}
+window.ckPlanCard = planCard;
+function planBanner(kind) {
+    document.getElementById('lv-lock')?.remove();
+    const sc = document.createElement('div'); sc.id = 'lv-lock'; sc.className = 'ck-plan-ov';
+    const esc = (e) => { if (!sc.isConnected) return document.removeEventListener('keydown', esc, true); if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') { e.preventDefault(); e.stopImmediatePropagation(); off(); } };
+    const off = () => { sc.remove(); document.removeEventListener('keydown', esc, true); }; sc.onclick = (e) => { if (e.target === sc) off(); };
+    document.addEventListener('keydown', esc, true);
+    sc.appendChild(planCard(kind, off)); document.body.appendChild(sc); sc.querySelector('button').focus();
+}
+/** The list the server sent for a title: a plan message in it, or null. */
+const planOf = (list) => list?.[0]?.ckExpired ? 'over' : list?.[0]?.ckUpsell ? 'stream' : null;
 
 const $ = (id) => document.getElementById(id);
 const j = async (url, opts = {}) => {
@@ -197,10 +235,11 @@ function gate(msg) {
 async function bootstrap() {
     // assigned addon auto-install (same as the store app) + full account state
     const acc = await j(`${SERVICE}/tvapp/access?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}`);
-    S.access = acc && acc.allowed !== undefined ? { expires: acc.expires || '', daysLeft: acc.daysLeft, devices: acc.devices || 0 } : null;
+    S.access = acc && acc.allowed !== undefined ? { expires: acc.expires || '', daysLeft: acc.daysLeft, devices: acc.devices || 0, own: acc.own } : null;
     S.state = await acctJ(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&dev=${encodeURIComponent(ckDev())}`) || {};
     S.addons = S.state.addons || [];
     if (!S.addons.length && acc?.allowed && acc.addon) S.addons = [{ url: acc.addon, name: 'CouchKing' }];
+    if (acc?.allowed === false && planOver()) S.addons = [];   // access taken away: the plain app (the account keeps its list)
     // subKey rides inside the addon url ({"subKey":"CKG-…"} url-encoded) — scan EVERY
     // path segment of EVERY addon: stream.couchking.app urls have an /a/ prefix before
     // the config, so segment[1] was the literal "a" → empty key → /live//guide.json 404
@@ -266,7 +305,7 @@ const _lvTune = async (id) => {   // id = full meta id (cklive:espn) → [{url, 
 // Top BANNER (AJ Sep 18: "banner across all things when the device limit is reached") — red
 // bar pinned to the top of the window, auto-clears after 8s, click to dismiss. Same treatment
 // the apps show, so a blocked Live TV tune reads the same everywhere.
-function lvBanner(msg, title = 'Live TV locked') {
+function lvBanner(msg, title = 'Live TV') {
     // CENTERED CouchKing-panel modal with an OK button (AJ Sep 18: "in the middle of the
     // screen with an OK button … on firetv, desktop and web").
     document.getElementById('lv-lock')?.remove();
@@ -276,9 +315,9 @@ function lvBanner(msg, title = 'Live TV locked') {
     const p = document.createElement('div');
     p.style.cssText = 'background:#1B1830;border:1px solid #7B5BF5;border-radius:20px;padding:28px 26px;' +
         'max-width:min(420px,88vw);text-align:center;color:#fff;box-shadow:0 20px 60px rgba(0,0,0,.6)';
-    const ic = document.createElement('div'); ic.textContent = '🔒'; ic.style.fontSize = '42px';
+    const ic = document.createElement('img'); ic.src = 'logo.png'; ic.alt = ''; ic.style.cssText = 'width:84px;height:84px;display:block;margin:0 auto';
     const t = document.createElement('div'); t.textContent = title; t.style.cssText = 'font-weight:800;font-size:20px;margin-top:10px';
-    const s = document.createElement('div'); s.textContent = msg; s.style.cssText = 'color:#A9A5C0;font-size:14px;margin:8px 0 18px';
+    const s = document.createElement('div'); s.textContent = msg; s.style.cssText = 'color:#A9A5C0;font-size:14px;margin:8px 0 18px;white-space:pre-line;overflow-wrap:anywhere';
     const ok = document.createElement('button'); ok.textContent = 'OK';
     ok.style.cssText = 'background:#7B5BF5;color:#fff;border:0;border-radius:12px;padding:11px 34px;font-size:15px;font-weight:700;cursor:pointer';
     ok.onclick = () => scrim.remove();
@@ -347,8 +386,10 @@ async function _lvPlayCh(id, name, guideList, busyEl, adoptMedia) {
                     const gr = await fetch(gateUrl, { method: 'GET' });
                     if (gr.status === 429 || gr.status === 503 || gr.status === 403) {
                         const reason = (await gr.text().catch(() => '')).trim();
+                        if (gr.status === 403) { planBanner(planOver() || /ended/.test(reason) ? 'over' : 'live'); return; }
+                        if (gr.status === 429) { planBanner('many'); return; }
                         lvBanner(reason || (gr.status === 429
-                            ? 'All your Live TV device slots are in use — someone on your plan is already watching. Stop that stream, or add more devices to your plan.'
+                            ? 'Every device on your plan is in use. Stop one, then press play again.'
                             : gr.status === 503 ? 'Live TV is at full capacity right now — try again in a couple minutes.'
                             : 'Live TV isn’t part of your plan.'));
                         return;
@@ -538,7 +579,7 @@ async function lvMultiview(seedId, seedName, seedLogo, opts) {
             if (gr.status === 429 || gr.status === 503 || gr.status === 403) {
                 const reason = (await gr.text().catch(() => '')).trim();
                 return fail(t, reason || (gr.status === 429
-                    ? 'All your Live TV device slots are in use.'
+                    ? 'Every device on your plan is in use.'
                     : gr.status === 503 ? 'Live TV is at full capacity — try again in a minute.'
                     : 'Live TV isn’t part of your plan.'));
             }
@@ -1348,10 +1389,7 @@ async function livetvPage() {
         const bn = $('livetv-banner'); if (bn) bn.innerHTML = '';
         document.getElementById('lv-msearch')?.remove();
         chips.innerHTML = '';
-        grid.innerHTML = `<div style="min-height:78vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:2rem">
-            <div style="font-size:56px">🔒</div>
-            <div style="font-size:26px;font-weight:800">CouchKing Live TV — Locked</div>
-            <div style="font-size:15px;color:#9a9aa4;max-width:420px">Live TV isn't part of your plan. Contact support to unlock it.</div></div>`;
+        const pc = planCard(planOver() ? 'over' : 'live'); pc.classList.add('mid'); grid.replaceChildren(pc);
         return;
     }
     if (sel) sel.style.display = '';
@@ -1599,6 +1637,7 @@ async function syncPull() {
     }
     const sig = syncSig();
     if (sig !== lastSyncSig) for (const k of Object.keys(newEpCache)) delete newEpCache[k];   // another device watched something
+    try { titleRepaint && titleRepaint(); } catch {}
     if (sig === lastSyncSig) return;
     lastSyncSig = sig;
     if (page === 'home') { hero(pstate()); paintContinueRow(); }
@@ -1753,7 +1792,9 @@ function posterEl(t, opts = {}) {
         + (PREF('titles', true) ? `<div class="pt" title="${(t.name || '').replace(/"/g, '&quot;')}">${t.name || ''}</div>` : '');
     d.onclick = (e) => {
         if (d._lp) { d._lp = false; return; }                 // long-press already handled it
-        if (!e.target.classList.contains('cw-x')) detail(t);
+        if (e.target.classList.contains('cw-x')) return;
+        // Continue Watching picks up right where they were; with Play buttons on it opens the title's page, where Resume and Start from beginning are (AJ Dec 30)
+        opts.removable && hasService() && listOn() ? resumeTitle(t) : detail(t);
     };
     if (opts.removable) d.querySelector('.cw-x').onclick = () => removeContinue(t, d);
     // long-press (touch) / right-click (desktop) → native-style action sheet
@@ -2315,7 +2356,32 @@ async function resumeTitle(t) {
         if (meta && ep) { episodePage({ id: t.id, type: 'series' }, meta, ep, true); return; }
     }
     await detail(t);
-    if (t.type !== 'series') pickStream(t.id, t.name, true);
+    if (t.type !== 'series') pickStream(t.id, t.name, true, { buttons: !listOn() });
+}
+/** Where Resume goes on: { ep, sid, pos } (pos in ms, 0 = from the start), or null when there is nothing to go on with. */
+function resumeSpot(id, type, meta) {
+    const st = pstate(), last = (st.cwlast || {})[id];
+    const spot = (sid) => { const [p, d] = String((st.positions || {})[sid] || '').split('|').map(Number); return p > 60000 && d > 0 && p / d < 0.92 ? p : 0; };
+    if (type !== 'series') {
+        const pos = (st.watchedIds || []).includes(id) && !replaying(st, id, id, id) ? 0 : spot(id);
+        return pos ? { ep: null, sid: id, pos } : null;
+    }
+    if (last?.includes(':')) {
+        const [, s, e] = last.split(':');
+        const eps = (meta?.videos || []).filter(v => v.season > 0).sort((a, b) => a.season - b.season || a.episode - b.episode);
+        const out = (v) => !v.released || new Date(v.released) <= new Date();
+        const seen = (v) => (st.watchedIds || []).includes(`${id}:${v.season}:${v.episode}`);
+        const i = eps.findIndex(v => v.season == s && v.episode == e);
+        let ep = eps[i];
+        // finished that one: on to the next one out. Watching it again: right where they are. Nothing new: the show's page
+        if (ep && !out(ep)) ep = null;
+        else if (ep && seen(ep) && !replaying(st, id, last, last)) {
+            const after = eps.slice(i + 1);
+            if (!after.some(seen)) ep = after.find(out);
+        }
+        if (ep) { const sid = `${id}:${ep.season}:${ep.episode}`; return { ep, sid, pos: spot(sid) }; }
+    }
+    return null;
 }
 let cwHolderEl = null;
 let top10HolderEl = null;   // Top 10 holder — Settings toggle empties/refills it in place (AJ Nov 15)
@@ -2563,6 +2629,7 @@ function kidsSettings() {
     pick('Color', ACCENTS, PREF('accent', '') || '#7B5BF5', hex => { SETPREF('accent', hex); SETPREF('accentname', ACCENTS.find(a => a[1] === hex)[0]); applyAccent(); });
     card.appendChild(toggleRow('Autoplay next episode', () => PREF('autonext', true), () => SETPREF('autonext', !PREF('autonext', true))));
     pick('Ask "Are you still watching?"', stillOpts(), stillEps(), n => SETPREF('stilleps', n));
+    card.appendChild(toggleRow('Play buttons', () => !listOn(), listFlip));
     card.appendChild(toggleRow('Subtitles', () => PREF('sublang', 'off') !== 'off', () => SETPREF('sublang', PREF('sublang', 'off') === 'off' ? 'en' : 'off')));
     pick('Subtitle size', [['Small', 0.8], ['Normal', 1], ['Large', 1.3], ['Huge', 1.6]], PREF('subscale', 1), v => SETPREF('subscale', v));
     const btns = document.createElement('div'); btns.className = 'ck-ask-btns';
@@ -3007,6 +3074,8 @@ async function detail(t) {
         <div class="d-meta">${meta.year || ''}${meta.runtime ? ' · ' + meta.runtime : ''} · ⭐ ${meta.imdbRating || '—'}${(meta.genres || []).length ? ' · ' + meta.genres.slice(0, 3).join(', ') : ''}</div>
         <div class="d-desc">${meta.description || ''}</div>
         <div class="d-btns">
+          <button class="primary hidden" id="d-resume"></button>
+          <button class="ghost hidden" id="d-restart">↺ Start from beginning</button>
           ${t.type === 'movie' && hasService() && ck.dlStart ? `<button class="ghost" id="d-download">⬇ Download</button>` : ''}
           <button class="ghost hidden" id="d-trailer">Trailer</button>
           <button class="ghost" id="d-list"></button>
@@ -3059,22 +3128,59 @@ async function detail(t) {
         $('d-down').innerHTML = rv === -1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.59,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM19,3v12h4V3H19z"/></svg> Not for me' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.58,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM15,15l-4.34,4.34L12,14H3v-2l3,-7h9V15zM19,3h4v12h-4z"/></svg>';
     };
     $('d-list').onclick = () => { if (S.guest) return gate('My List syncs across your devices with a free account.'); toggleList(tt); paintBtns(); };
-    $('d-watched').onclick = () => { if (S.guest) return gate('Watch history syncs across your devices with a free account.'); toggleWatchedTitle(tt); paintBtns(); };
+    $('d-watched').onclick = () => { if (S.guest) return gate('Watch history syncs across your devices with a free account.'); toggleWatchedTitle(tt); paintBtns(); paintPlay(); };
     $('d-up').onclick = () => { if (S.guest) return gate('Ratings shape your For You with a free account.'); setRating(imdb, 1); paintBtns(); };
     $('d-down').onclick = () => { if (S.guest) return gate('Ratings shape your For You with a free account.'); setRating(imdb, -1); paintBtns(); };
     paintBtns();
+    // stream list off: the way in is a button. Part-way through = Resume (same spot Continue Watching opens) + Start from beginning
+    dPlayPaint = null;
+    const paintPlay = () => {
+        if (!$('d-resume')) return;
+        if (t.type !== 'series') { dPlayPaint?.(); return; }   // a movie: its button comes with its streams (pickStream), so "not out yet" shows instead of Play
+        const st = pstate(), on = !listOn() && hasService() && !S.guest;
+        const at = on && (t.type !== 'series' || cwShown(st).some(x => x.id === imdb)) ? resumeSpot(imdb, t.type, meta) : null;
+        const go = on ? at || firstPlay(st, imdb, t.type, meta) : null;
+        $('d-resume').classList.toggle('hidden', !go); $('d-restart').classList.toggle('hidden', !at?.pos);
+        if (!go) return;
+        $('d-resume').textContent = (at?.pos ? '▶ Resume' : '▶ Play') + (go.ep ? ` S${go.ep.season} E${go.ep.episode}` : '') + (at?.pos ? ` at ${fmt(at.pos / 1000)}` : '');
+        const run = (zero) => episodePage(cur.t, meta, go.ep, true, zero);
+        $('d-resume').onclick = () => run(false); $('d-restart').onclick = () => run(true);
+        const all = () => episodePage(cur.t, meta, go.ep, false, false, true);
+        holdList($('d-resume'), all); holdList($('d-restart'), all);
+    };
+    paintPlay();
+    titleRepaint = () => { if (page === 'detail' && cur?.imdb === imdb && $('d-list')) { paintBtns(); paintPlay(); } };
     if (!hasService()) whereToWatch(imdb, t.type);   // tracker shell: providers, not streams
     if (t.type === 'movie') {
         // AJ Sep 27: no Play gate on movies — the stream list loads inline the moment the
         // page opens (Stremio behavior, same as episode pages). Clicking a stream resumes
         // from the saved position; the Resume/CW hero path still auto-plays the top stream.
-        if (hasService()) pickStream(imdb, meta.name);
+        if (hasService()) pickStream(imdb, meta.name, false, { buttons: !listOn() });
         // Download entry point right on the page (AJ: "no download option in desktop") —
         // a movie poster auto-plays the first stream, so the per-stream ⬇ was never seen.
         // This resolves the best stream, then runs the same lean-pick download flow.
         if (hasService() && ck.dlStart) $('d-download')?.addEventListener('click', () => downloadFor(imdb, meta.name, meta));
     }
     else seasons(meta);
+}
+/** Nothing to resume: what ▶ Play starts. A movie that's out, or the first episode they haven't seen. */
+function firstPlay(st, id, type, meta) {
+    const out = (v) => !v.released || new Date(v.released) <= new Date();
+    // no date at all: only a film from an earlier year is out (Frozen III said Play)
+    if (type !== 'series') return (meta.released ? out(meta) : +(String(meta.releaseInfo || meta.year || '').slice(0, 4) || 0) < new Date().getFullYear()) ? { ep: null } : null;
+    const w = new Set(st.watchedIds || []);
+    const eps = (meta.videos || []).filter(v => v.season > 0 && v.released && out(v)).sort((a, b) => a.season - b.season || a.episode - b.episode);
+    let last = -1; eps.forEach((v, i) => { if (w.has(`${id}:${v.season}:${v.episode}`)) last = i; });
+    const ep = eps.slice(last + 1)[0] || eps[0]; return ep ? { ep } : null;   // seen it all: Play starts it over at the first episode
+}
+// every episode out is marked and none of the last season is still to come: the show itself is watched too
+function finishedByMarks(id, meta, eps) {
+    const st = pstate(), w = new Set(st.watchedIds || []), out = x => x.released && new Date(x.released) <= new Date();
+    const aired = eps.filter(out); if (!aired.length || w.has(id) || !aired.every(x => w.has(`${id}:${x.season}:${x.episode}`))) return;
+    const last = Math.max(...aired.map(x => x.season)); if (eps.some(x => x.season === last && !out(x))) return;
+    st.watchedIds.push(id); st.watchedTitles = [{ id, type: 'series', name: meta.name, poster: meta.poster || '' }, ...(st.watchedTitles || []).filter(x => x.id !== id)];
+    st.addedTs = stamp(st.addedTs, id); st.addedTs['wt:' + id] = Date.now() + 1;
+    repaintBadges();
 }
 // where-to-watch (guest / no-service accounts): TMDB providers, same idea as the TV app
 async function whereToWatch(imdb, type) {
@@ -3147,11 +3253,12 @@ function seasons(meta) {
                 <button class="ep-eye" title="${seen ? 'Watched — click to unmark' : 'Mark episode watched'}"><i class="eye-i${seen ? ' on' : ''}"></i></button>`;
             // Stremio-style: the episode click opens its own PAGE (facts + streams filling
             // in) — never a toast-and-wait, never streams dumped at the page bottom
-            el.onclick = () => aired && episodePage(cur.t, meta, e);
+            el.onclick = () => aired && episodePage(cur.t, meta, e);   // a click opens the episode's page, never plays: Play / Resume and Start from beginning are there (AJ Dec 30)
             // hold / right-click an episode: the same two choices as the apps
             const epMenu = () => {
                 if (S.guest) return gate('Track watched episodes with a free account.');
                 const its = [];
+                if (aired && hasService() && !listOn()) its.push({ icon: '☰', label: 'Stream list', onClick: () => episodePage(cur.t, meta, e, false, false, true) });
                 if (aired) its.push({ icon: '👁', label: seen ? 'Mark as Unwatched' : 'Mark as Watched', onClick: () => { toggleEpWatched(key); paint(sn); } });
                 if (pct > 0 || pos[key]) its.push({ icon: '↺', label: 'Clear Episode Progress', onClick: () => { clearEpisode(cur.imdb, key); paint(sn); } });
                 if (its.length) openSheet(`S${e.season} E${e.episode} • ${e.name || ''}`, its);
@@ -3250,7 +3357,8 @@ function toggleEpWatched(key) {
 
 // ---------- episode page (Stremio-style, mirrors the TV app's showEpisodeDetail) ----------
 let epPollToken = 0;
-async function episodePage(t, meta, ep, autoplay = false) {
+async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forceList = false) {
+    const noList = !listOn() && !forceList;   // Settings: Play buttons instead of the stream list
     seasonPick[meta.id] = ep.season;
     cur = { imdb: meta.id, type: 'series', meta, t: { ...t, id: meta.id } };
     const sid = `${meta.id}:${ep.season}:${ep.episode}`;
@@ -3271,13 +3379,19 @@ async function episodePage(t, meta, ep, autoplay = false) {
             (ep.released || '').slice(0, 10), ep.name].filter(Boolean).join('  ·  ')}</div>
         ${resumePct > 0 ? `<div class="ep-resume">Resume from ${resumePct}%</div>` : ''}
         ${ep.overview || ep.description ? `<div class="d-desc" style="margin:.5rem 0">${ep.overview || ep.description || ''}</div>` : ''}
+        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary hidden" id="ep-play"></button><button class="ghost hidden" id="ep-restart">↺ Start from beginning</button></div>
         <button class="ghost small" id="ep-watched"></button>
-        <div class="row-label">Streams</div>
+        <div class="row-label${noList ? ' hidden' : ''}" id="ep-sl">Streams</div>
         <div class="muted" id="ep-note">Finding streams…</div>
         <div id="ep-streams" class="streams"></div>`;
     const paintWt = () => {
+        const [p, d] = String((pstate().positions || {})[sid] || '').split('|').map(Number);
+        const rp = p > 60000 && d > 0 && p / d < 0.92;
+        if ($('ep-play')) { $('ep-play').textContent = rp ? `▶ Resume at ${fmt(p / 1000)}` : '▶ Play'; $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
         $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? 'Watched' : 'Mark watched';
     };
+    const wt = $('ep-watched');
+    titleRepaint = () => { if (page === 'episode' && cur?.imdb === meta.id && $('ep-watched') === wt) paintWt(); };   // back from the player, or another device
     $('ep-watched').onclick = () => { if (S.guest) return gate('Track watched episodes with a free account.'); toggleEpWatched(sid); paintWt(); };
     paintWt();
     if (!hasService()) { $('ep-note').textContent = 'Streams need a connected account.'; return; }
@@ -3299,10 +3413,11 @@ async function episodePage(t, meta, ep, autoplay = false) {
     }
     if (token !== epPollToken) return;
     if (streams[0]?.ckBlocked) {   // device limit: banner, no stream rows (AJ Oct 16)
-        $('ep-note').textContent = 'Too many devices are streaming on this account.';
-        lvBanner(String(streams[0].title || '').replace(/\n/g, ' '), 'Too many devices');
+        $('ep-note').textContent = 'Too many devices are watching on this account.';
+        planBanner('many');
         return;
     }
+    if (planOf(streams)) { $('ep-note').classList.add('hidden'); $('ep-streams').replaceChildren(planCard(planOf(streams))); return; }
     if (!streams.length) {
         if (!aired) {   // a real card, not one small line (Dec 28)
             $('ep-note').classList.add('hidden');
@@ -3316,6 +3431,17 @@ async function episodePage(t, meta, ep, autoplay = false) {
     $('ep-note').classList.add('hidden');
     const holder = $('ep-streams');
     holder.innerHTML = '';
+    const first = streams.find(s => !s.ckNotice);
+    if (noList && first) {   // no list: Play / Resume and Start from beginning play the first stream
+        $('ep-play').onclick = () => playEpisodeStream(first, meta, ep, sid, label);
+        $('ep-restart').onclick = () => playEpisodeStream(first, meta, ep, sid, label, true);
+        $('ep-play').classList.remove('hidden'); paintWt();
+        const all = () => episodePage(t, meta, ep, false, false, true);
+        holdList($('ep-play'), all); holdList($('ep-restart'), all);
+        if (autoplay) playEpisodeStream(first, meta, ep, sid, label, fromZero);
+        return;
+    }
+    $('ep-sl')?.classList.remove('hidden');
     for (const s of streams) {
         const el = streamEl(s);
         // ckNotice (AJ Sep 16): "hasn't aired yet"-style rows are info banners, not buttons
@@ -3323,9 +3449,9 @@ async function episodePage(t, meta, ep, autoplay = false) {
         holder.appendChild(el);
     }
     const auto0 = streams.find(s => !s.ckNotice);
-    if (autoplay && auto0) playEpisodeStream(auto0, meta, ep, sid, label);
+    if (autoplay && auto0) playEpisodeStream(auto0, meta, ep, sid, label, fromZero);
 }
-function playEpisodeStream(s, meta, ep, sid, label) {
+function playEpisodeStream(s, meta, ep, sid, label, fromZero = false) {
     ckEpTouched = false;   // fresh episode, fresh still-watching slate
     // Continue Watching means you PLAYED it — not that you looked at the page
     if (!S.guest) {
@@ -3338,7 +3464,7 @@ function playEpisodeStream(s, meta, ep, sid, label) {
         st.cwlastts = { ...(st.cwlastts || {}), [meta.id]: Date.now() };
         pushAccount();
     }
-    play(s.url, label, sid, s.subtitles || null, { ph: /^⏳/.test(s.name || '') });
+    play(s.url, label, sid, s.subtitles || null, { ph: /^⏳/.test(s.name || ''), fromZero });
 }
 
 // ---------- streams + play ----------
@@ -3406,7 +3532,8 @@ async function reportStreamBad(hash, st) {
     } catch { toast("Couldn't send the report — check your connection"); }
 }
 
-async function pickStream(sid, label, autoFirst = false) {
+let dPlayPaint = null;   // repaints the movie page's Play / Resume button (back from the player)
+async function pickStream(sid, label, autoFirst = false, o = {}) {
     if (!hasService()) return;   // tracker shell: no stream fetches without a service
     const holder = $('d-streams');
     holder.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span>Finding streams…</div>';
@@ -3418,18 +3545,33 @@ async function pickStream(sid, label, autoFirst = false) {
     // modal as the Live TV slots banner, nothing else rendered.
     if (streams[0]?.ckBlocked) {
         holder.innerHTML = '';
-        lvBanner(String(streams[0].title || '').replace(/\n/g, ' '), 'Too many devices');
+        planBanner('many');
         return;
     }
+    if (planOf(streams)) { holder.replaceChildren(planCard(planOf(streams))); return; }
     if (!streams.length) { holder.innerHTML = '<div class="muted">Getting this ready — try again in a minute.</div>'; return; }
-    const start = (st) => {
+    const start = (st, zero) => {
         if (!S.guest && cur?.meta) {
             pushContinueLocal({ id: sid.split(':')[0], type, name: cur.meta.name, poster: cur.meta.poster || '' });
             pushAccount();
         }
-        play(st.url, label, sid, st.subtitles || null, { ph: /^⏳/.test(st.name || '') });
+        play(st.url, label, sid, st.subtitles || null, { ph: /^⏳/.test(st.name || ''), fromZero: !!zero });
     };
     const _auto0 = streams.find(s => !s.ckNotice);
+    const movie = !sid.includes(':') && $('d-resume');
+    if (movie && !(o.buttons && _auto0)) { dPlayPaint = null; $('d-resume').classList.add('hidden'); $('d-restart').classList.add('hidden'); }
+    if (movie && o.buttons && _auto0) {   // Play buttons: no list, the first stream plays. Nothing to play = the rows below say why (not out yet…)
+        holder.innerHTML = '';
+        dPlayPaint = () => { if (!$('d-resume')) return; const at = resumeSpot(sid, 'movie');
+            $('d-resume').textContent = at?.pos ? `▶ Resume at ${fmt(at.pos / 1000)}` : '▶ Play';
+            $('d-resume').classList.remove('hidden'); $('d-restart').classList.toggle('hidden', !at?.pos); };
+        dPlayPaint();
+        $('d-resume').onclick = () => start(_auto0); $('d-restart').onclick = () => start(_auto0, true);
+        const all = () => pickStream(sid, label);
+        holdList($('d-resume'), all); holdList($('d-restart'), all);
+        if (autoFirst && page === 'detail' && holder.isConnected) start(_auto0);
+        return;
+    }
     if (autoFirst && _auto0) { start(_auto0); return; }
     holder.innerHTML = '<div class="row-label">Streams</div>';
     for (const st of streams) {
@@ -3464,7 +3606,8 @@ async function downloadFor(sid, label, meta) {
     const type = sid.includes(':') ? 'series' : 'movie';
     const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 });
     const st = (d?.streams || [])[0];
-    if (st?.ckBlocked) { lvBanner(String(st.title || '').replace(/\n/g, ' '), 'Too many devices'); return; }
+    if (st?.ckBlocked) { planBanner('many'); return; }
+    if (planOf(d?.streams)) { planBanner(planOf(d.streams)); return; }
     if (!st) { toast('No stream to download yet — try again shortly'); return; }
     startDownload(st, sid, label);
 }
@@ -3875,6 +4018,7 @@ ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = fal
     if (watchedNow) epsChanged(p.imdb);
     if (watchedNow) repaintBadges();   // the eye shows on every poster right away (AJ Dec 28)
     if (watchedNow && !p.s && page === 'detail' && cur?.meta?.id === p.imdb && $('d-watched')) $('d-watched').textContent = 'Watched';
+    try { titleRepaint && titleRepaint(); } catch {}   // the Resume spot and the Watched button on the page under the player
     if (page === 'home') { hero(pstate()); paintContinueRow(); }
     if (page === 'detail' && cur?.meta && p.s) seasons(cur.meta);
     // AUTOPLAY NEXT: an explicit next-click always advances; a natural finish advances
@@ -4561,11 +4705,28 @@ function setRating(id, v) {
     pushAccount();
 }
 
+let titleRepaint = null;   // the open title / episode page: its Play / Resume buttons and Watched button
+// Settings → "Play buttons" (AJ Dec 30), OFF unless turned on, per profile, same on every device: a title shows Play / Resume and Start from beginning, and the
+// first stream plays. Hold or right-click a button (or an episode) → Stream list shows every stream. Off = the stream list, as before.
+const listOn = () => !PREF('playbtns', false);
+const HOLD_SAY = () => (matchMedia('(pointer:coarse)').matches ? 'Hold' : 'Right-click');
+const listFlip = () => { SETPREF('playbtns', listOn()); if (!listOn()) toast(HOLD_SAY() + ' Play to see the stream list'); };
+/** Hold (touch) or right-click a Play button: the stream list is still one step away. */
+function holdList(el, show) {
+    if (!el || el._hl) { if (el) el._hl = show; return; } el._hl = show;
+    const menu = () => openSheet(el.textContent.replace(/^[▶↺]\s*/, ''), [{ icon: '☰', label: 'Stream list', onClick: () => el._hl() }]);
+    el.oncontextmenu = (ev) => { ev.preventDefault(); menu(); };
+    let hold = 0, held = false;
+    el.addEventListener('touchstart', () => { held = false; hold = setTimeout(() => { held = true; menu(); }, 550); }, { passive: true });
+    for (const k of ['touchmove', 'touchend', 'touchcancel']) el.addEventListener(k, () => clearTimeout(hold), { passive: true });
+    el.addEventListener('click', (ev) => { if (held) { held = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
+}
+
 // ---------- settings — EXACT page parity with the phone/Firestick (MainActivity
 // showSettings / showPlayerSettings / showShelfPicker / showAddons / showAbout) ----------
 // local key ↔ account prefs key (the tvstate prefs blob every device shares)
 const PREF_MAP = { autonext: 'autoplayNext', subscale: 'subScale', blur: 'blurUnwatched', titles: 'showTitles',
-                   seek: 'seekStep', stilleps: 'stillEps', sublang: 'subLang', audlang: 'audioLang', subbg: 'subBg',
+                   seek: 'seekStep', stilleps: 'stillEps', playbtns: 'playButtons', sublang: 'subLang', audlang: 'audioLang', subbg: 'subBg',
                    suboutline: 'subOutline', subpos: 'subPos',
                    // per-profile accent color (AJ Oct 23 parity) — rides the same synced prefs
                    // blob, so changing it on any device follows you to every device
@@ -4678,6 +4839,7 @@ function renderSettings() {
     const _dev = S.access?.devices > 0 ? ` · 🖥️ ${S.access.devices} device${S.access.devices === 1 ? '' : 's'}` : '';
     const statusLine = S.guest || !S.email ? 'Tap to sign in'
         : S.access?.daysLeft > 3650 ? 'Lifetime access' + _dev
+        : planOver() && S.addons.length ? 'Your subscription ended. Subscribe at couchking.app/join'
         : (S.access?.expires && S.access?.daysLeft >= 0) ? `Access through ${S.access.expires} · ${S.access.daysLeft} days left${_dev}`
         : 'Signed in' + _dev;
     card.innerHTML = `<div class="uc-avatar">${(S.email || 'G')[0].toUpperCase()}</div>
@@ -4813,6 +4975,7 @@ function playerSettings() {
         body.appendChild(settingRow('Autoplay next episode', PREF('autonext', true) ? 'On' : 'Off', () => {
             SETPREF('autonext', !PREF('autonext', true)); rebuild();
         }));
+        body.appendChild(toggleRow('Play buttons', () => !listOn(), listFlip));
         const askRow = settingRow('Ask "Are you still watching?"', '');
         const askSel = document.createElement('select'); askSel.className = 'srow-select';
         stillOpts().forEach(([t, n]) => askSel.add(new Option(t, n, false, n === stillEps())));

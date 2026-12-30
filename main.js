@@ -158,6 +158,7 @@ ipcMain.handle('play', async (_e, { url, title, startSec = 0, subScale = 1.0, su
         '--sub-border-size=' + (subOutline ? 3 : 0),
         ...(subBg ? ['--sub-back-color=#B3000000'] : []),
         '--osc=yes', '--osd-bar=yes',
+        '--no-resume-playback',   // the app decides where it starts (Start from beginning = 0:00), never a saved mpv position
         '--no-ytdl'   // direct media only — stops the yt-dlp subprocess noise/latency
     ];
     // TLS roots for the portable engine (Sep 13, THE Mac fix): bundled mpv has no CA

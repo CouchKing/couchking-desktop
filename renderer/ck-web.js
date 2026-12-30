@@ -524,7 +524,7 @@
             if (!state.dur && !localFile)
                 httpText(`${SVC}/webplay/probe?u=${u}`).then(t => {
                     const d = JSON.parse(t || '{}');
-                    if (state) { state.dur = d.duration || 0; paint(); maybeNotice(); }
+                    if (state) { state.dur = d.duration || 0; paint(); maybeNotice(); if (!state.dur) planCover(); }
                     // embedded ENGLISH tracks (full + SDH; forced skipped) go on TOP of
                     // the subtitle menu — cut for this exact release, best sync we have.
                     // An automatic pick upgrades to the full embedded track; a choice
@@ -643,8 +643,22 @@
             // (no progress, no watched, no next-up, no auto-advance), the clip loops on end,
             // and a 20s HEAD probe of the ORIGINAL stream URL hot-swaps the real file in at
             // the viewer's intended resume point the moment the 302 stops pointing at a notice.
-            const NOTICE_RX = /_downloading|ck-toomany|ck-notreleased|ck-unaired|ck-nostream/;
+            const NOTICE_RX = /_downloading|ck-toomany|ck-notreleased|ck-unaired|ck-nostream|ck-expired|ck-noplan/;
+            // a plan message: the app's own card, with their email on it, over the plain clip that carries it
+            const planCover = async () => {
+                if (localFile || !sid) return;
+                let fin = '';
+                try { fin = DESK && window.ck.http ? (await window.ck.http({ url, method: 'HEAD', timeoutMs: 18000 }))?.url || '' : (await fetch(url, { method: 'HEAD' })).url || ''; } catch {}
+                const kind = /ck-expired/.test(fin) ? 'over' : /ck-toomany/.test(fin) ? 'many' : /ck-noplan/.test(fin) ? 'stream' : '';
+                if (!kind || !state || !window.ckPlanCard || player.querySelector('.ck-plan-ov')) return;
+                if (!state.notice) { state.notice = true; state.nextShown = true; noticeChrome(true); armNoticeProbe(); }
+                clearTimeout(state.statT); state.statSeq = (state.statSeq || 0) + 1;
+                const sEl = player.querySelector('.wp-phstat'); if (sEl) sEl.style.display = 'none';
+                try { stageWait('', 0); } catch {}
+                const ov = document.createElement('div'); ov.className = 'ck-plan-ov in-player'; ov.appendChild(window.ckPlanCard(kind, () => closePlayer(true))); player.appendChild(ov);
+            };
             const noticeChrome = (on) => {
+                if (!on) player.querySelector('.ck-plan-ov')?.remove();
                 for (const sel of ['.wp-bar', '.wp-times', '.wp-ends'])
                     { const el = player.querySelector(sel); if (el) el.style.display = on ? 'none' : ''; }
                 // episode subs otherwise render over the waiting/notice clip — AJ Dec 7
@@ -658,7 +672,7 @@
                 if (!((d >= 3 && d <= 90) || (d >= 295 && d <= 305))) return;
                 state.notice = true;
                 state.nextShown = true;             // UP NEXT must never pop over a notice
-                noticeChrome(true);
+                noticeChrome(true); planCover();
                 // a resume point deeper than the clip = ffmpeg opens past EOF = black screen
                 if (state.offset >= d - 1) seekTo(0);
                 armNoticeProbe();

@@ -1002,3 +1002,22 @@ html.has-sess #view-auth { display: none; }
 #ck-staywatch button:focus, #ck-staywatch button:hover { border-color:#fff; outline:none; transform:scale(1.05); }
 #ck-staywatch .sw-left { color:#B9B3D3; font-size:.9rem; margin-top:8px; font-variant-numeric:tabular-nums; }
 .kid-set .ck-ask-card{max-height:92vh;overflow:auto}
+
+/* plan message cards (Dec 30) */
+.ck-plan{max-width:480px;margin:1rem 0;padding:1.8rem 1.6rem 1.7rem;border-radius:22px;background:radial-gradient(120% 90% at 50% 0,#2B2350,#171329 70%);border:1px solid #7B5BF566;text-align:center;box-shadow:0 18px 50px #0007}
+.ck-plan img{width:104px;height:104px;display:block;margin:0 auto .7rem}
+.ck-plan b{display:block;font-size:1.5rem;line-height:1.2;font-weight:800}
+.ck-plan p{margin:.55rem 0 0;color:#B2ACCC;line-height:1.45}
+.ck-plan .at{margin-top:1rem}.ck-plan .at a{display:inline-block;margin-left:.25rem;padding:.2rem .75rem;border-radius:999px;background:#7B5BF533;border:1px solid #7B5BF5;color:#D3C4FF;font-weight:700;text-decoration:none;white-space:nowrap}.ck-plan .at a:hover{background:#7B5BF5;color:#fff}
+.ck-plan .em{font-size:.92rem}.ck-plan .em span{color:#fff;font-weight:600;overflow-wrap:anywhere}
+.ck-plan .bt{display:flex;flex-wrap:wrap;gap:.7rem;justify-content:center;margin-top:1.3rem}
+.ck-plan .bt>*{background:#2A2545;color:#fff;border:0;border-radius:12px;padding:.75rem 1.7rem;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
+.ck-plan .bt .go{background:#7B5BF5}.ck-plan .bt>:focus-visible{outline:3px solid #fff}
+.ck-plan.mid{margin:12vh auto 0}
+.ck-plan-ov{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.76);display:flex;align-items:center;justify-content:center;padding:16px}
+.ck-plan-ov .ck-plan{margin:auto;width:100%;flex:none}
+.ck-plan-ov{align-items:flex-start;overflow-y:auto;-webkit-overflow-scrolling:touch}   /* a short sideways phone: the card scrolls, nothing is cut off */
+@media(min-width:760px){#ep-streams .ck-plan,#d-streams .ck-plan{max-width:680px;display:grid;grid-template-columns:auto 1fr;column-gap:1.6rem;align-items:center;text-align:left;padding:1.3rem 1.6rem}
+#ep-streams .ck-plan img,#d-streams .ck-plan img{grid-row:1/7;width:128px;height:128px;margin:0}
+#ep-streams .ck-plan .bt,#d-streams .ck-plan .bt{justify-content:flex-start;margin-top:.9rem}#ep-streams .ck-plan .at,#d-streams .ck-plan .at{margin-top:.6rem}}
+.ck-plan-ov.in-player{position:absolute;background:#0B0914;z-index:60}
