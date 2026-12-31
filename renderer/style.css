@@ -1066,3 +1066,19 @@ button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s e
   .lvu-g { grid-template-columns:56px minmax(0,1fr) 40px; grid-template-areas:"time teams bell" "time side bell"; row-gap:6px; }
   .lvu-side { flex-direction:row; align-items:center; justify-content:flex-start; flex-wrap:wrap; max-width:none; gap:8px; }
 }
+
+/* Episode page with Play buttons on (AJ Dec 31: "play is just up there with mark watched under it, lots of space") */
+#episode-body.ep-pb { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,440px); column-gap:2.4rem; max-width:1280px; padding-top:clamp(1rem,13vh,8rem); align-content:start; }
+#episode-body.ep-pb > * { grid-column:1; }
+#episode-body.ep-pb .ep-still { grid-column:2; grid-row:1 / span 7; align-self:center; width:100%; aspect-ratio:16/9; overflow:hidden; border-radius:16px; box-shadow:0 18px 50px rgba(0,0,0,.55); background:#15122a; }
+#episode-body.ep-pb .ep-still img { width:100%; height:100%; object-fit:cover; display:block; }
+#episode-body.ep-pb .ep-still img.blur { filter:blur(26px) saturate(.85); transform:scale(1.15); }
+#episode-body.ep-pb .ep-logo { max-height:96px; }
+#episode-body.ep-pb .ep-name { font-size:clamp(1.5rem,2.6vw,2.3rem); font-weight:800; line-height:1.15; margin:.5rem 0 .1rem; }
+#episode-body.ep-pb .d-desc { font-size:1.05rem; max-width:720px; }
+#episode-body.ep-pb .d-btns { margin:1rem 0 .6rem !important; align-items:center; }
+@media (max-width:900px) {
+  #episode-body.ep-pb { grid-template-columns:minmax(0,1fr); padding-top:.5rem; }
+  #episode-body.ep-pb .ep-still { grid-column:1; grid-row:auto; order:-1; margin-bottom:.8rem; border-radius:12px; }
+  #episode-body.ep-pb .d-btns #ep-play { flex:1 1 100%; }
+}

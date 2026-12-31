@@ -915,7 +915,7 @@ async function lvRenderGuide2(grid) {
             epgDescUrl: id => `${SERVICE}/live/${S.subKey}/epgdesc.json?ch=${encodeURIComponent(id)}${lvQ('&')}`,
             accent: PREF('accent', '') || '#7B5BF5',
             onTune: (cid, name) => _lvPlayCh(cid, name, [], null),
-            onFavorite: (cid, on) => _lvFavSet(cid, on),
+            canFavorite: () => { if (lvLocked) { lvNoPlay(); return false; } return true; }, onFavorite: (cid, on) => _lvFavSet(cid, on),
         });
     } catch (e) {
         console.warn('[guide2] fell back to classic guide:', e);
@@ -1289,6 +1289,7 @@ async function lvRenderUpcoming(grid) {
 // the next fetch made a fresh star look broken (AJ Sep 17 "doesn't add until i refresh")
 let _lvFavGateId = '', _lvFavGateAt = 0;
 async function _lvFavSet(id, on) {
+    if (lvLocked) { lvNoPlay(); return; }   // look-only guide: favorites come with Live TV
     // 1.2s per-channel double-fire guard (Android favToggle parity, Nov 14): fav POSTs
     // could land in identical pairs — add-then-remove = a star that silently un-stars.
     // Gated HERE at the single choke point, never also at callers (second gate eats the first).
@@ -3471,14 +3472,20 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     const resumePct = p > 60000 && d > 0 ? Math.round(100 * p / d) : 0;
     // logo (or name) big, then "year · SxxEyy · air date · name", resume %, description,
     // Mark watched, then the streams strip filling in
+    // Play buttons on: nothing but Play sat under the text with half the page empty (AJ Dec 31) -> the episode's picture
+    // beside it, its name big, Play / Start from beginning / Mark watched in one row, the block a little lower
+    body.classList.toggle('ep-pb', noList);
     body.innerHTML = `
+        ${noList && ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
+            onerror="if (this.dataset.small && this.src !== this.dataset.small) { this.src = this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
         ${meta.logo ? `<img class="ep-logo" src="${meta.logo}">` : `<h2>${meta.name}</h2>`}
+        ${noList && ep.name ? `<div class="ep-name">${ep.name}</div>` : ''}
         <div class="ep-facts">${[meta.year, `S${ep.season} E${ep.episode}`,
-            (ep.released || '').slice(0, 10), ep.name].filter(Boolean).join('  ·  ')}</div>
+            (ep.released || '').slice(0, 10), noList ? '' : ep.name].filter(Boolean).join('  ·  ')}</div>
         ${resumePct > 0 ? `<div class="ep-resume">Resume from ${resumePct}%</div>` : ''}
         ${ep.overview || ep.description ? `<div class="d-desc" style="margin:.5rem 0">${ep.overview || ep.description || ''}</div>` : ''}
-        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary pbtn hidden" id="ep-play"></button><button class="ghost rbtn hidden" id="ep-restart">${RESTART_FACE}</button></div>
-        <button class="ghost small" id="ep-watched"></button>
+        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary pbtn hidden" id="ep-play"></button><button class="ghost rbtn hidden" id="ep-restart">${RESTART_FACE}</button>${noList ? '<button class="ghost rbtn" id="ep-watched"></button>' : ''}</div>
+        ${noList ? '' : '<button class="ghost small" id="ep-watched"></button>'}
         <div class="row-label${noList ? ' hidden' : ''}" id="ep-sl">Streams</div>
         <div class="muted" id="ep-note">Finding streams…</div>
         <div id="ep-streams" class="streams"></div>`;
@@ -3487,6 +3494,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
         const rp = p > 60000 && d > 0 && p / d < 0.92;
         if ($('ep-play')) { playFace($('ep-play'), !!rp, rp ? `from ${fmt(p / 1000)}` : ''); $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
         $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? 'Watched' : 'Mark watched';
+        if ($('ep-still-img')) $('ep-still-img').classList.toggle('blur', PREF('blur', false) && !(pstate().watchedIds || []).includes(sid));
     };
     const wt = $('ep-watched');
     titleRepaint = () => { if (page === 'episode' && cur?.imdb === meta.id && $('ep-watched') === wt) paintWt(); };   // back from the player, or another device

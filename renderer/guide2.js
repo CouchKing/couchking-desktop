@@ -525,6 +525,7 @@ _tip(hit, text) {
 },
 
 _toggleFav(c) {
+    if (this.opts.canFavorite && !this.opts.canFavorite()) return;   // Live TV not in the plan: no star changes
     const on = !this.favOf(c);
     if (this.favFlips.has(c.id)) this.favFlips.delete(c.id); else this.favFlips.add(c.id);
     try { this.opts.onFavorite && this.opts.onFavorite(c.id, on); } catch {}

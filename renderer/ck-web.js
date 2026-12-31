@@ -1360,7 +1360,7 @@
                                 if (cid === curCh) { hideFullGuide(); return; }   // what's playing = fullscreen
                                 try { await hopTo(cid, nm, lg, nwTxt, () => {}); } catch {}
                             },
-                            onFavorite: (cid, on) => { try { _lvFavSet(String(cid).replace(/^cklive:/, ''), on); } catch {} },
+                            canFavorite: () => { try { if (lvLocked) { lvNoPlay(); return false; } } catch {} return true; }, onFavorite: (cid, on) => { try { _lvFavSet(String(cid).replace(/^cklive:/, ''), on); } catch {} },
                             feedsUrl: (typeof SERVICE === 'string' && typeof S === 'object' && S.subKey) ? `${SERVICE}/live/${S.subKey}/games.json` : '',
                         });
                     } catch (e) {
