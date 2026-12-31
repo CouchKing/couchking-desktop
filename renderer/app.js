@@ -3181,7 +3181,9 @@ async function detail(t) {
     // remember the list we came FROM (home/search/discover/library) so Back returns there
     // with its results intact — but not detail/episode/person, which aren't return targets
     if (['home', 'search', 'discover', 'library', 'livetv'].includes(page)) detailBackTo = page;
+    const fromEp = page === 'episode';   // back from an episode keeps its own spot
     cur = { imdb, type: t.type, meta, t: { ...t, id: imdb } };
+    if (!fromEp && t.type === 'series' && currentEp(imdb, meta)) { const db = $('detail-body'); if (db) db.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 900); } else landShow();
     dismissNewEpsBadge(imdb, meta);   // opening the show clears its "+N" badge everywhere
     nav('detail');
     $('detail-backdrop').style.backgroundImage = meta.background ? `url('${ckBg(meta.background)}')` : '';
@@ -3280,7 +3282,7 @@ async function detail(t) {
         // This resolves the best stream, then runs the same lean-pick download flow.
         if (hasService() && ck.dlStart) $('d-download')?.addEventListener('click', () => downloadFor(imdb, meta.name, meta));
     }
-    else seasons(meta);
+    else { seasons(meta); if (!fromEp) landOnEpisode(imdb); else landShow(); }
 }
 /** Nothing to resume: what ▶ Play starts. A movie that's out, or the first episode they haven't seen. */
 function firstPlay(st, id, type, meta) {
@@ -3323,6 +3325,31 @@ async function whereToWatch(imdb, type) {
     holder.innerHTML = html ? `<div class="wtw-kind" style="margin-top:0">Where to watch</div>` + html : '';
 }
 const seasonPick = {};   // imdb -> season last browsed this session
+/** The episode this show goes on with: the one they're on, or the next one out once it's finished. */
+function currentEp(id, meta) {
+    const at = resumeSpot(id, 'series', meta); if (at && at.ep) return at.ep;
+    const [, sn, en] = String((pstate().cwlast || {})[id] || '').split(':');
+    return sn ? (meta?.videos || []).find(v => v.season == sn && v.episode == en) || null : null;
+}
+let landT = 0;
+function landShow() { clearTimeout(landT); const b = $('detail-body'); if (b) b.style.opacity = ''; }
+/** A show opens ALREADY on the episode they're on (AJ Dec 31, same as the website): the page stays unseen for the moment it
+ *  takes to place it, and stops following the moment they scroll or click themselves. */
+function landOnEpisode(id) {
+    if (page !== 'detail' || cur?.imdb !== id) return landShow();
+    const ep = currentEp(id, cur.meta), sel = $('d-eps')?.querySelector('select'); if (!ep) return landShow();
+    if (sel && +sel.value !== ep.season && [...sel.options].some(o => +o.value === ep.season)) { sel.value = ep.season; sel.onchange(); }
+    const sc = $('content'), till = Date.now() + 2500; let mine = true, lastY = null;
+    const stop = () => { mine = false; landShow(); };
+    for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) sc.addEventListener(ev, stop, { once: true, passive: true });
+    const go = () => { if (!mine || page !== 'detail' || cur?.imdb !== id || Date.now() > till) return landShow();
+        const el = $('d-eps')?.querySelector(`.ep[data-k="${id}:${ep.season}:${ep.episode}"]`);
+        if (el) { const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect(), y = Math.max(0, sc.scrollTop + a.top - b.top - (b.height - a.height) / 2);
+            if (Math.abs(sc.scrollTop - y) > 2) sc.scrollTop = y;
+            if (Math.abs(sc.scrollTop - y) <= 2 && lastY !== null && Math.abs(lastY - y) <= 2) requestAnimationFrame(landShow); lastY = y; }
+        setTimeout(go, 120); };
+    go();
+}
 function seasons(meta) {
     const eps = (meta.videos || []).filter(v => v.season > 0);
     const ss = [...new Set(eps.map(e => e.season))].sort((a, b) => a - b);
@@ -3361,7 +3388,7 @@ function seasons(meta) {
             const pct = d > 0 ? Math.round(100 * p / d) : 0;
             const seen = watched.has(key);
             const aired = !e.released || new Date(e.released) <= new Date();
-            const el = document.createElement('div'); el.className = 'ep';
+            const el = document.createElement('div'); el.className = 'ep'; el.dataset.k = `${cur.imdb}:${e.season}:${e.episode}`;
             el.style.opacity = aired ? 1 : .45;
             el.innerHTML = `<div class="ep-thumb">
                   <img loading="lazy" src="${e.thumbnail || ''}" class="${doBlur && !seen && aired ? 'blur' : ''}">
