@@ -1287,6 +1287,50 @@ async function _lvFavToggle(chid, btn) {
     btn.textContent = on ? '★' : '☆';
     await _lvFavSet(id, on);
 }
+// HOLD / RIGHT-CLICK A GAME = the other channels it is on (home, away, the league channel, backups) — the same list
+// the phone app shows (AJ Dec 30). A game card is never a favorite: favorites are made on the channel's own name.
+async function lvFeedsMenu(card, x, y) {
+    document.getElementById('lv-feeds')?.remove();
+    const bare = v => String(v || '').replace(/^cklive:/, '');
+    const d = await j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`).catch(() => null);
+    // THIS card's game: by its title first (one channel can carry a game now and another one later), live before upcoming
+    const all = [...(d?.sports || []).flatMap(sp => sp.live || []), ...(d?.sports || []).flatMap(sp => sp.soon || [])];
+    const onCh = g => bare(g.chid) === bare(card.dataset.ch) || (g.feeds || []).some(f => bare(f.chid) === bare(card.dataset.ch));
+    const nm = String(card.dataset.n || '');
+    const g0 = all.find(g => g.t && nm.endsWith(g.t) && onCh(g)) || (all.some(g => g.t && nm.endsWith(g.t)) ? null : all.find(onCh));
+    const fs0 = ((g0 && g0.feeds) || []).filter(f => f && f.chid);
+    const hit = fs0.length > 1 ? { t: g0.t || '', feeds: fs0 } : null;
+    if (!hit) { toast('This game is only on this channel'); return; }
+    const m = document.createElement('div'); m.id = 'lv-feeds';
+    m.style.cssText = 'position:fixed;z-index:99990;max-width:min(320px,90vw);background:#1B1830;border:1px solid var(--accent,#7B5BF5);border-radius:14px;padding:8px;color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.6);font-weight:600;font-size:14px';
+    const h = document.createElement('div'); h.textContent = hit.t ? hit.t + ' is also on' : 'Also on'; h.style.cssText = 'font-size:12px;opacity:.7;padding:4px 8px 6px'; m.appendChild(h);
+    for (const f of hit.feeds) {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = f.label || f.name || f.chid;
+        b.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;border:0;color:#fff;font:inherit;padding:10px;border-radius:9px;cursor:pointer';
+        b.onmouseenter = () => { b.style.background = 'rgba(255,255,255,.1)'; }; b.onmouseleave = () => { b.style.background = 'transparent'; };
+        b.onclick = () => { m.remove(); _lvPlayCh(String(f.chid).startsWith('cklive:') ? f.chid : 'cklive:' + f.chid, f.name || f.label || hit.t, [], null); };
+        m.appendChild(b);
+    }
+    document.body.appendChild(m);
+    m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+    const off = (e) => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('pointerdown', off, true); } };
+    setTimeout(() => document.addEventListener('pointerdown', off, true), 0);
+}
+document.addEventListener('contextmenu', (e) => {
+    const c = e.target.closest?.('.lvb-card[data-ch]'); if (!c) return;
+    e.preventDefault(); e.stopPropagation(); lvFeedsMenu(c, e.clientX, e.clientY);
+}, true);
+{   // touch: hold a game card ~half a second; the tap that ends the hold does not tune
+    let t = 0, held = null;
+    document.addEventListener('touchstart', (e) => {
+        const c = e.target.closest?.('.lvb-card[data-ch]'); clearTimeout(t); if (!c) return;
+        const p = e.touches[0]; const x = p.clientX, y = p.clientY;
+        t = setTimeout(() => { held = c; lvFeedsMenu(c, x, y); }, 550);
+    }, { passive: true, capture: true });
+    for (const ev of ['touchmove', 'touchend', 'touchcancel']) document.addEventListener(ev, () => clearTimeout(t), { passive: true, capture: true });
+    document.addEventListener('click', (e) => { if (held && e.target.closest?.('.lvb-card') === held) { e.preventDefault(); e.stopPropagation(); } held = null; }, true);
+}
 const _lvIsFav = chid => (_lvGuideCache.d?.favs || []).includes(String(chid).replace(/^cklive:/, ''));
 // one channel row: logo | now-playing + progress | next | ★ | ▶  (sections, search, favs)
 // PHONE (≤700px) renders the ANDROID APP's stacked row (.lvm-row) — logo | name (gold ★ if

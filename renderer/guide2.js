@@ -472,7 +472,8 @@ _holdOn(hit, c) {
 // the game on this channel right now (or about to start), with every channel carrying it
 _feedsFor(cid) {
     const gm = this.games || this.feedGames;
-    for (const sp of ((gm && gm.sports) || [])) for (const g of [...(sp.live || []), ...(sp.soon || [])]) {
+    const sps = (gm && gm.sports) || [];   // live games before upcoming ones: one channel can carry both
+    for (const g of [...sps.flatMap(sp => sp.live || []), ...sps.flatMap(sp => sp.soon || [])]) {
         const fs = (g.feeds || []).filter(f => f && f.chid);
         if (fs.length < 2) continue;
         if (fs.some(f => String(f.chid).replace(/^cklive:/, '') === String(cid))) return { t: g.t || '', feeds: fs };
