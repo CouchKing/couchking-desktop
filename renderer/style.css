@@ -1147,3 +1147,7 @@ button.pbtn.off { filter:grayscale(1); opacity:.6; pointer-events:none; box-shad
 #episode-body.ep-pb.ep-list { padding-top:clamp(1rem,13vh,8rem); }
 #episode-body.ep-pb.ep-list .ep-head { grid-template-columns:minmax(0,1fr) minmax(0,440px); }
 @media (max-width:900px) { #episode-body.ep-pb.ep-list { padding-top:.5rem; } #episode-body.ep-pb.ep-list .ep-head { grid-template-columns:minmax(0,1fr); } }
+
+/* the quality Play is about to play, on the button itself */
+.pbtn .pb-q { margin-left:.7rem; padding:.16rem .5rem; border-radius:999px; background:rgba(255,255,255,.2); font-size:.78rem; font-weight:800; letter-spacing:.02em; white-space:nowrap; }
+.pbtn .pb-q.cam { background:#c0392b; color:#fff; }

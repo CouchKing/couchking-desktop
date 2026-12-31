@@ -3550,7 +3550,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     // Mark watched, then the streams strip filling in
     // Play buttons on: nothing but Play sat under the text with half the page empty (AJ Dec 31) -> the episode's picture
     // beside it, its name big, Play / Start from beginning / Mark watched in one row, the block a little lower
-    body.classList.add('ep-pb'); body.classList.toggle('ep-list', listOn());   // same page with the stream list on (AJ Dec 31): the list sits under the header
+    body.classList.add('ep-pb'); body.classList.remove('ep-list');   // same page with the stream list on (AJ Dec 31): the list sits under the header
     body.innerHTML = `<div class="ep-head">
         ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" onload="this.classList.add('in')" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
             onerror="if (this.dataset.small && this.src !== this.dataset.small) { this.src = this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
@@ -3636,6 +3636,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     if (noList && first) {   // no list: Play / Resume and Start from beginning play the first stream
         $('ep-play').onclick = () => playEpisodeStream(first, meta, ep, sid, label);
         $('ep-restart').onclick = () => playEpisodeStream(first, meta, ep, sid, label, true);
+        playQual($('ep-play'), first);
         $('ep-play').classList.remove('hidden', 'wait'); $('ep-restart').classList.remove('wait'); paintWt();
         const all = () => episodePage(t, meta, ep, false, false, true);
         holdList($('ep-play'), all); holdList($('ep-restart'), all);
@@ -3785,6 +3786,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
         dPlayPaint = () => { if (!$('d-resume')) return; const at = resumeSpot(sid, 'movie');
             playFace($('d-resume'), !!at?.pos, at?.pos ? `from ${fmt(at.pos / 1000)}` : '');
             $('d-resume').classList.remove('hidden', 'wait'); $('d-restart').classList.remove('wait'); $('d-restart').classList.toggle('hidden', !at?.pos); };
+        playQual($('d-resume'), _auto0);
         dPlayPaint();
         $('d-resume').onclick = () => start(_auto0); $('d-restart').onclick = () => start(_auto0, true);
         const all = () => pickStream(sid, label);
@@ -4933,7 +4935,8 @@ let titleRepaint = null;   // the open title / episode page: its Play / Resume b
 const listOn = () => !PREF('playbtns', false);
 const CW_OPENS = [['Play', false], ['Episode list', true]];   // what a Continue Watching tile does; its own setting, whatever Play buttons is set to
 // the face of a Play / Resume button: round play mark, the word, and a small second line (episode, saved spot)
-const playFace = (b, resume, sub) => { b.innerHTML = `<span class="pb-ic"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span><span class="pb-x"><span class="pb-t">${resume ? 'Resume' : 'Play'}</span>${sub ? `<span class="pb-s">${sub}</span>` : ''}</span>`; b.setAttribute('aria-label', (resume ? 'Resume ' : 'Play ') + (sub || '')); };
+const playQual = (b, st) => { if (!b) return; const q = String(st?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · '); if (q) b.dataset.q = q; else delete b.dataset.q; };   // what Play is about to play
+const playFace = (b, resume, sub) => { b.innerHTML = `<span class="pb-ic"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span><span class="pb-x"><span class="pb-t">${resume ? 'Resume' : 'Play'}</span>${sub ? `<span class="pb-s">${sub}</span>` : ''}</span>${b.dataset.q ? `<span class="pb-q${/cam|ts\b|telesync|screener|scr\b/i.test(b.dataset.q) ? ' cam' : ''}">${b.dataset.q}</span>` : ''}`; b.setAttribute('aria-label', (resume ? 'Resume ' : 'Play ') + (sub || '')); };
 const RESTART_FACE = '<svg class="rb-ic" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg><span>Start from beginning</span>';
 const HOLD_SAY = () => (matchMedia('(pointer:coarse)').matches ? 'Hold' : 'Right-click');
 const listFlip = () => { SETPREF('playbtns', listOn()); if (!listOn()) toast(HOLD_SAY() + ' Play to see the stream list'); };
