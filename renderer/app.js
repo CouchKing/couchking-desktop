@@ -1235,25 +1235,53 @@ async function lvRenderOnNow(grid, gd) {
     body.innerHTML = h || '<div class="lv-loading">Nothing on right now — open the Guide.</div>';
     body.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
 }
+// UPCOMING = A SCHEDULE (AJ Dec 30: "upcoming on mobile and web is bad"): it was thin strips scrolled sideways, one
+// per sport, with no teams' logos and no days. Now: one list in time order under Today / Tomorrow / the day, each
+// game a full row (start time in the viewer's own clock, both teams with logos, the channel, a bell). Sport pills
+// on top. Tap a game = remind me (or cancel); the channel name tunes it now; right-click / hold = also on.
+let lvUpSport = 'All';
 async function lvRenderUpcoming(grid) {
     grid.innerHTML = '<div class="lv-loading">Loading upcoming games…</div>';
-    const d = await j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`);
+    const [d] = await Promise.all([j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`), lvLoadReminders().catch(() => {})]);
     if (page !== 'livetv' || lvGenre !== '📅 Upcoming') return;   // user moved on mid-fetch
-    const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-    const sports = (d?.sports || []);
-    let h = '';
-    for (const sp of sports) {
-        // US-only chip (only shown when no region picked), so take every upcoming game like
-        // the TV app does — no region filter. Sort by kickoff so the soonest leads each strip.
-        const soon = (sp.soon || []).slice().sort((a, b) => a.s - b.s);
-        if (!soon.length) continue;
-        h += `<div class="lvb-strip"><div class="lvb-h">${sp.emoji || ''} ${esc((sp.sport || '').toUpperCase())}</div><div class="lvb-row">` +
-            soon.map(g => `<div class="lvb-card" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}">
-                <div class="lvb-t">${esc((sp.emoji ? sp.emoji + ' ' : '') + g.t)}</div>
-                <div class="lvb-m">${esc(lvSoonWhen(g))} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
-    }
-    grid.innerHTML = h || '<div class="lv-loading">No upcoming games right now.</div>';
-    grid.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    const all = (d?.sports || []).flatMap(sp => (sp.soon || []).map(g => ({ ...g, _sp: sp.sport || '', _e: sp.emoji || '' }))).sort((a, b) => a.s - b.s);
+    if (!all.length) { grid.innerHTML = '<div class="lv-loading lv-none">No upcoming games right now.</div>'; return; }
+    const sportsIn = [...new Set(all.map(g => g._sp))];
+    if (lvUpSport !== 'All' && !sportsIn.includes(lvUpSport)) lvUpSport = 'All';
+    const bare = v => String(v || '').replace(/^cklive:/, '');
+    const BELL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>';
+    const dayOf = ms => { const a = new Date(ms), n = new Date(); const dd = Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5);
+        return dd <= 0 ? 'Today' : dd === 1 ? 'Tomorrow' : a.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }); };
+    const paint = () => {
+        const list = all.filter(g => lvUpSport === 'All' || g._sp === lvUpSport);
+        let h = '<div class="lvu-pills">' + ['All', ...sportsIn].map(n => `<button type="button" class="lvu-pill${n === lvUpSport ? ' on' : ''}" data-sp="${esc(n)}">${esc(n)}</button>`).join('') + '</div>';
+        let day = '';
+        list.forEach(g => {
+            const dl = dayOf(g.s);
+            if (dl !== day) { h += (day ? '</div>' : '') + `<div class="lvu-day">${esc(dl)}</div><div class="lvu-list">`; day = dl; }
+            const m = Math.ceil((+g.s - Date.now()) / 60e3);
+            const tp = new Date(g.s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).split(' ');
+            const tm = g.tm || [];
+            const teams = tm.length === 2 ? tm.map(t => `<div class="lvu-tm">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<i></i>'}<span>${esc(t.f || t.n || t.a)}</span></div>`).join('')
+                : `<div class="lvu-tm"><span>${esc(g.t)}</span></div>`;
+            const more = Math.max(0, (g.feeds || []).length - 1);
+            const on = lvReminders.has('cklive:' + bare(g.chid) + ':' + g.s);
+            h += `<div class="lvu-g" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}" data-s="${g.s}">
+                <div class="lvu-time"><b>${esc(tp[0])}</b><span>${esc(tp[1] || '')}</span>${m >= 1 && m <= 60 ? `<em>in ${m} min</em>` : ''}</div>
+                <div class="lvu-teams">${teams}</div>
+                <div class="lvu-side"><span class="lvu-sp">${esc(g._e)} ${esc(g._sp)}</span><button type="button" class="lvu-ch" title="Watch this channel now">${esc(g.ch)}</button>${more ? `<span class="lvu-more">+${more} more</span>` : ''}</div>
+                <button type="button" class="lvu-bell${on ? ' on' : ''}" aria-label="${on ? 'Cancel reminder' : 'Remind me'}" title="${on ? 'Cancel reminder' : 'Remind me'}">${BELL}</button></div>`;
+        });
+        grid.innerHTML = h + (day ? '</div>' : '');
+        grid.querySelectorAll('.lvu-pill').forEach(b => b.onclick = () => { lvUpSport = b.dataset.sp; paint(); });
+        grid.querySelectorAll('.lvu-g').forEach(el => {
+            const g = list.find(x => x.chid === el.dataset.ch && String(x.s) === el.dataset.s); if (!g) return;
+            el.querySelector('.lvu-ch').onclick = (e) => { e.stopPropagation(); _lvPlayCh(g.chid, g.ch, [], el); };
+            el.onclick = () => lvToggleReminder({ id: bare(g.chid), name: g.ch, section: 'Upcoming' }, { s: g.s, e: g.e, t: g.t }, paint);
+        });
+    };
+    paint();
 }
 // favorite toggle from anywhere a row shows (AJ Sep 17: "favorite … if i search it
 // because its hard to find") — server remembers per key, guide pins them
@@ -1318,18 +1346,18 @@ async function lvFeedsMenu(card, x, y) {
     setTimeout(() => document.addEventListener('pointerdown', off, true), 0);
 }
 document.addEventListener('contextmenu', (e) => {
-    const c = e.target.closest?.('.lvb-card[data-ch]'); if (!c) return;
+    const c = e.target.closest?.('.lvb-card[data-ch], .lvu-g[data-ch]'); if (!c) return;
     e.preventDefault(); e.stopPropagation(); lvFeedsMenu(c, e.clientX, e.clientY);
 }, true);
 {   // touch: hold a game card ~half a second; the tap that ends the hold does not tune
     let t = 0, held = null;
     document.addEventListener('touchstart', (e) => {
-        const c = e.target.closest?.('.lvb-card[data-ch]'); clearTimeout(t); if (!c) return;
+        const c = e.target.closest?.('.lvb-card[data-ch], .lvu-g[data-ch]'); clearTimeout(t); if (!c) return;
         const p = e.touches[0]; const x = p.clientX, y = p.clientY;
         t = setTimeout(() => { held = c; lvFeedsMenu(c, x, y); }, 550);
     }, { passive: true, capture: true });
     for (const ev of ['touchmove', 'touchend', 'touchcancel']) document.addEventListener(ev, () => clearTimeout(t), { passive: true, capture: true });
-    document.addEventListener('click', (e) => { if (held && e.target.closest?.('.lvb-card') === held) { e.preventDefault(); e.stopPropagation(); } held = null; }, true);
+    document.addEventListener('click', (e) => { if (held && e.target.closest?.('.lvb-card, .lvu-g') === held) { e.preventDefault(); e.stopPropagation(); } held = null; }, true);
 }
 const _lvIsFav = chid => (_lvGuideCache.d?.favs || []).includes(String(chid).replace(/^cklive:/, ''));
 // one channel row: logo | now-playing + progress | next | ★ | ▶  (sections, search, favs)
@@ -1516,7 +1544,7 @@ async function livetvPage() {
     const wideJump = !matchMedia('(max-width:900px)').matches && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2;
     const allTabs = ['On Now', 'Guide', ...(lvRegion || !sportsOn ? [] : ['📅 Upcoming']), ...secsShown,
         '★ Favorites', ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
-    const genres = wideJump ? allTabs.filter(g => g === 'On Now' || g === 'Guide' || g === lvGenre) : allTabs;
+    const genres = wideJump ? allTabs.filter(g => g === 'On Now' || g === 'Guide' || g === '📅 Upcoming' || g === lvGenre) : allTabs;
     chips.innerHTML = '';
     for (const g of genres) {
         const b = document.createElement('button');

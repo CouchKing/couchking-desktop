@@ -1037,3 +1037,32 @@ button.rbtn:hover, button.rbtn:focus-visible { background:rgba(255,255,255,.13);
 @media (max-width:640px) { button.pbtn, button.rbtn { justify-content:center; } button.rbtn { padding:.55rem 1rem; } }
 button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s ease-in-out infinite alternate; }
 @keyframes pbwait { from { opacity:1; } to { opacity:.55; } }
+
+/* Upcoming = a schedule: one list in time order by day, a full row per game */
+.lvu-pills { display:flex; gap:8px; flex-wrap:wrap; margin:2px 0 6px; }
+.lvu-pill { background:#221d3a; color:#cfcbe6; border:1px solid #3a3560; border-radius:999px; padding:7px 14px; font:inherit; font-weight:700; font-size:13px; cursor:pointer; }
+.lvu-pill.on { background:var(--accent); color:#fff; border-color:transparent; }
+.lvu-day { font-weight:800; font-size:18px; margin:20px 0 10px; }
+.lvu-list { display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:10px; }
+.lvu-g { display:grid; grid-template-columns:62px minmax(0,1fr) minmax(0,auto) 40px; grid-template-areas:"time teams side bell"; align-items:center; gap:12px;
+  background:#1d1933; border:1px solid #322d55; border-radius:14px; padding:12px; cursor:pointer; min-width:0; }
+.lvu-g:hover { border-color:var(--accent); }
+.lvu-g.busy { opacity:.5; pointer-events:none; }
+.lvu-time { grid-area:time; display:flex; flex-direction:column; line-height:1.15; border-right:1px solid #322d55; padding-right:10px; }
+.lvu-time b { font-size:17px; }
+.lvu-time span { font-size:11px; color:#aaa6c8; font-weight:700; }
+.lvu-time em { font-style:normal; font-size:11px; font-weight:800; color:#ffb454; margin-top:3px; }
+.lvu-teams { grid-area:teams; min-width:0; }
+.lvu-tm { display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px; line-height:1.7; min-width:0; }
+.lvu-tm img, .lvu-tm i { width:22px; height:22px; flex:0 0 22px; object-fit:contain; }
+.lvu-tm span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lvu-side { grid-area:side; display:flex; flex-direction:column; align-items:flex-end; gap:3px; font-size:11.5px; color:#aaa6c8; max-width:150px; min-width:0; }
+.lvu-ch { background:#2b2550; color:#fff; border:0; border-radius:8px; padding:4px 9px; font:inherit; font-weight:700; font-size:12px; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lvu-ch:hover { background:var(--accent); }
+.lvu-bell { grid-area:bell; width:40px; height:40px; border-radius:50%; border:1px solid #3a3560; background:transparent; color:#aaa6c8; display:grid; place-items:center; cursor:pointer; padding:0; }
+.lvu-bell.on { background:var(--accent); color:#fff; border-color:transparent; }
+@media (max-width:700px) {
+  .lvu-list { grid-template-columns:1fr; }
+  .lvu-g { grid-template-columns:56px minmax(0,1fr) 40px; grid-template-areas:"time teams bell" "time side bell"; row-gap:6px; }
+  .lvu-side { flex-direction:row; align-items:center; justify-content:flex-start; flex-wrap:wrap; max-width:none; gap:8px; }
+}
