@@ -348,9 +348,12 @@ _build(keepRowIndex) {
             seenUp.add(cid + s0); n++;
             const e0 = +g.e > s0 ? +g.e : s0 + 3 * 3600e3;
             const progs = [];
-            if (s0 > this.dayStart) progs.push({ s: this.dayStart, e: s0, t: `📅 ${g.when || ''} · ${cleanName(g.ch || '')}` });
+            const tm = g.tm || [], nm = t => t.f || t.n || t.a, who = tm.length === 2 ? `${nm(tm[0])} vs ${nm(tm[1])}` : (g.t || '');
+            const dd = Math.round((new Date(new Date(s0).toDateString()) - new Date(new Date(now).toDateString())) / 864e5);
+            const whenL = (dd <= 0 ? 'Today' : dd === 1 ? 'Tomorrow' : new Date(s0).toLocaleDateString('en-US', { weekday: 'short' })) + ' ' + new Date(s0).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+            if (s0 > this.dayStart) progs.push({ s: this.dayStart, e: s0, t: `📅 ${whenL} · ${who}` });
             if (s0 < this.winEnd) progs.push({ s: s0, e: e0, t: g.t || '' });
-            put('Upcoming', { ch: { id: cid, name: g.t || cleanName(g.ch || ''), logo: g.logo || '', fav: false, progs } });
+            put('Upcoming', { ch: { id: cid, name: cleanName(g.ch || '') || g.t, logo: g.logo || '', fav: false, progs } });
         }
     }
     const have = new Set(d.channels.map(c => String(c.id)));
@@ -976,7 +979,7 @@ _draw() {
                 if (x0 > w) break;
                 this._cell(ctx, x0, x1, y0,
                     (p.s > now && this.opts.reminders && this.opts.reminders.has('cklive:' + c.id + ':' + p.s)) ? '🔔 ' + p.t
-                        : (p.e > now && p.e - now <= 60 * 60e3 && String(p.t).startsWith('📅 ')) ? '📅 Starts in ' + Math.ceil((p.e - now) / 60e3) + ' min · ' + String(p.t).slice(3) : p.t, p.s,
+                        : (p.e > now && p.e - now <= 60 * 60e3 && String(p.t).startsWith('📅 ')) ? '📅 Starts in ' + Math.ceil((p.e - now) / 60e3) + ' min · ' + String(p.t).slice(3).replace(/^.*? · /, '') : p.t, p.s,
                     p.s <= now && p.e > now, p.e <= now,
                     focusRow && !this.inChannelCol && pi === this.curEntry, hovEntry === pi,
                     true, red, cellLive, cellLiveRed, cellFocus, focusStroke);
@@ -1018,8 +1021,9 @@ _cell(ctx, x0, x1, y0, title, startMs, live, past, focused, hovered, showTime, r
     if (avail < 30) return;
     ctx.fillStyle = (focused || live) ? FG : past ? PAST_TXT : DIM;
     ctx.font = `700 12px ${FONTS}`;
-    ctx.fillText(ellipsize(ctx, title, avail), textL, y0 + 21);
-    if (showTime) {
+    const soon = String(title).startsWith('📅 ');
+    ctx.fillText(ellipsize(ctx, soon ? String(title).slice(3) : title, avail), textL, y0 + 21);
+    if (showTime && !soon) {
         ctx.fillStyle = past ? PAST_TXT : TIME_TXT;
         ctx.font = `400 10px ${FONTS}`;
         ctx.fillText(fmtT(startMs), textL, y0 + 38);

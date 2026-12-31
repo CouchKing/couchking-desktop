@@ -1502,7 +1502,7 @@ async function livetvPage() {
     if (banner) {
         // guidev2 carries the 🔴 live-game sections INSIDE the grid — the old Live Now strips
         // on top doubled them (AJ Nov 14 "live now is still at the top"). Other chips keep them.
-        if ((lvGenre === 'Guide' && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2) || lvGenre === 'On Now') banner.innerHTML = '';
+        if ((lvGenre === 'Guide' && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2) || lvGenre === 'On Now' || lvGenre === '📅 Upcoming') banner.innerHTML = '';
         else if (!PREF('guidesports', true)) { banner.innerHTML = ''; const cb = document.createElement('div'); banner.appendChild(cb); creatorBanner(cb); }
         else lvRenderBanner(banner);   // async, fills in when ready
     }
@@ -1544,7 +1544,7 @@ async function livetvPage() {
     const wideJump = !matchMedia('(max-width:900px)').matches && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2;
     const allTabs = ['On Now', 'Guide', ...(lvRegion || !sportsOn ? [] : ['📅 Upcoming']), ...secsShown,
         '★ Favorites', ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
-    const genres = wideJump ? allTabs.filter(g => g === 'On Now' || g === 'Guide' || g === '📅 Upcoming' || g === lvGenre) : allTabs;
+    const genres = wideJump ? allTabs.filter(g => g === 'On Now' || g === 'Guide' || g === lvGenre) : allTabs;
     chips.innerHTML = '';
     for (const g of genres) {
         const b = document.createElement('button');
