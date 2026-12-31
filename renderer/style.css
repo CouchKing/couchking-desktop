@@ -1079,7 +1079,8 @@ button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s e
 #episode-body.ep-pb .ep-still img.blur { filter:blur(26px) saturate(.85); transform:scale(1.15); }
 #episode-body.ep-pb .ep-logo { max-height:96px; }
 #episode-body.ep-pb .ep-name { font-size:clamp(1.5rem,2.6vw,2.3rem); font-weight:800; line-height:1.15; margin:.5rem 0 .1rem; }
-#episode-body.ep-pb .d-desc { font-size:1.05rem; max-width:720px; }
+#episode-body.ep-pb .d-desc { font-size:1.18rem; line-height:1.5; max-width:760px; }
+#episode-body.ep-pb .ep-resume { display:none !important; }   /* AJ Dec 31: no "Resume from N%" line on this page; the Resume button says where */
 #episode-body.ep-pb .d-btns { margin:1rem 0 .6rem !important; align-items:center; }
 @media (max-width:900px) {
   #episode-body.ep-pb, #episode-body.ep-pb.ep-list { padding-top:.5rem; }
@@ -1087,4 +1088,36 @@ button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s e
   #episode-body.ep-pb .ep-left { grid-row:2; }
   #episode-body.ep-pb .ep-still { grid-column:1; grid-row:1; margin-bottom:.8rem; border-radius:12px; }
   #episode-body.ep-pb .d-btns #ep-play { flex:1 1 100%; }
+}
+/* Episode page: the background picture fills the whole screen like on the TV (AJ Dec 31), not a band at the top */
+#episode-backdrop { position:fixed; inset:0; height:auto; background-position:center 20%; opacity:.5;
+  -webkit-mask-image:linear-gradient(180deg,#000 55%,rgba(0,0,0,.55) 100%); mask-image:linear-gradient(180deg,#000 55%,rgba(0,0,0,.55) 100%); }
+@media (max-width:980px) { #episode-backdrop { height:auto; } }
+/* "Stream list" picked from Play (AJ Dec 31: "it made it scrollable because it was longer"): the list goes two across under
+   the header on a wide screen so the page still fits without scrolling */
+@media (min-width:1000px) {
+  #episode-body.ep-pb:not(.ep-list) #ep-streams { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem .8rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream { max-width:none; margin:0; }
+  #episode-body.ep-pb:not(.ep-list) #ep-sl { margin-top:.2rem; }
+}
+/* ...and the rows are one line each there, so more streams fit under the header before any scrolling (AJ Dec 31: "only shows 3") */
+@media (min-width:1000px) {
+  #episode-body.ep-pb:not(.ep-list) #ep-streams { gap:.4rem .7rem; margin-top:.5rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream { display:flex; align-items:center; gap:.5rem; padding:.42rem .85rem; min-width:0; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream .stream-top { flex:none; display:flex; align-items:center; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream .stream-title { flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin:0; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream .stream-note { display:none; }
+}
+/* two-across list reads DOWN the left side first (best stream top-left, next one under it), then the right side */
+@media (min-width:1000px) {
+  #episode-body.ep-pb:not(.ep-list) #ep-streams { display:block; columns:2; column-gap:.7rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream { break-inside:avoid; margin:0 0 .4rem; }
+}
+/* AJ Dec 31: "just make the 5 fit on the screen downwards" -> one column again, slim one-line rows */
+@media (min-width:1000px) {
+  #episode-body.ep-pb:not(.ep-list) #ep-streams { columns:1; max-width:860px; margin-top:.35rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream { padding:.28rem .85rem; margin:0 0 .32rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream .chip { padding-top:.15rem; padding-bottom:.15rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-sl { margin:.1rem 0 0; }
+  #episode-body.ep-pb:not(.ep-list) .d-btns { margin:.7rem 0 .4rem !important; }
 }

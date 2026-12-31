@@ -3496,7 +3496,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     // Mark watched, then the streams strip filling in
     // Play buttons on: nothing but Play sat under the text with half the page empty (AJ Dec 31) -> the episode's picture
     // beside it, its name big, Play / Start from beginning / Mark watched in one row, the block a little lower
-    body.classList.add('ep-pb'); body.classList.toggle('ep-list', !noList);   // same page with the stream list on (AJ Dec 31): the list sits under the header
+    body.classList.add('ep-pb'); body.classList.toggle('ep-list', listOn());   // same page with the stream list on (AJ Dec 31): the list sits under the header
     body.innerHTML = `<div class="ep-head">
         ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
             onerror="if (this.dataset.small && this.src !== this.dataset.small) { this.src = this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
