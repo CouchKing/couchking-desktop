@@ -3330,6 +3330,10 @@ async function whereToWatch(imdb, type) {
 const seasonPick = {};   // imdb -> season last browsed this session
 /** The episode this show goes on with: the one they're on, or the next one out once it's finished. */
 function currentEp(id, meta) {
+    // only a show THIS profile is really on (in its Continue Watching, or with episodes it has watched): old markers left by
+    // another profile in the household were landing people on someone else's episode (AJ Dec 31)
+    const st0 = pstate();
+    if (!cwShown(st0).some(x => x.id === id) && !(st0.watchedIds || []).some(k => k.startsWith(id + ':'))) return null;
     const at = resumeSpot(id, 'series', meta); if (at && at.ep) return at.ep;
     const [, sn, en] = String((pstate().cwlast || {})[id] || '').split(':');
     return sn ? (meta?.videos || []).find(v => v.season == sn && v.episode == en) || null : null;
@@ -3434,7 +3438,7 @@ function seasons(meta) {
     // open on the season you're currently in (cwlast — synced from every device)
     const last = (pstate().cwlast || {})[cur.imdb];
     // the season you were just browsing wins (Back from an episode used to reset to Season 1)
-    const startSn = seasonPick[cur.imdb] ?? (last ? +(last.split(':')[1] || ss[0]) : ss[0]);
+    const startSn = seasonPick[cur.imdb] ?? (last ? currentEp(cur.imdb, meta)?.season ?? ss[0] : ss[0]);
     sel.value = ss.includes(startSn) ? startSn : ss[0];
     sel.onchange = () => { seasonPick[cur.imdb] = +sel.value; paint(+sel.value); };
     paint(+sel.value);
@@ -3563,6 +3567,12 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
         $('ep-restart')?.classList.add('hidden'); $('ep-restart')?.classList.remove('wait');
         if (b && shown && why) { b.classList.remove('wait'); b.classList.add('off'); b.onclick = null; b.innerHTML = `<span class="pb-x"><span>${why}</span></span>`; }
         else if (b) { b.classList.add('hidden'); b.classList.remove('wait'); } };
+    if (ep.released && !/^2099/.test(ep.released) && new Date(ep.released) > new Date() && $('ep-streams')) {   // not out yet and we know when: say so now
+        epNoPlay(''); $('ep-note')?.classList.add('hidden'); $('ep-sl')?.classList.add('hidden');
+        const on = new Date(ep.released).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+        $('ep-streams').replaceChildren(streamEl({ ckNotice: true, name: 'Not out yet', title: 'This episode hasn’t aired yet.\nIt airs ' + on + '.' }));
+        return;
+    }
     if (noList && !autoplay && knownOut(ep.released) && earlyPlayOk()) {
         $('ep-play').classList.remove('hidden'); paintWt(); $('ep-note').classList.add('hidden');
         $('ep-play').onclick = () => { epWant = false; $('ep-play').classList.add('wait'); const sub = $('ep-play').querySelector('.pb-s'); if (sub) sub.textContent = 'Loading…'; else $('ep-play').querySelector('.pb-x')?.insertAdjacentHTML('beforeend', '<span class="pb-s">Loading…</span>'); };
@@ -3582,7 +3592,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
         tries++;
     }
     if (token !== epPollToken) return;
-    if (!(noList && streams.some(s => !s.ckNotice))) { epNoPlay(streams[0]?.ckBlocked || planOf(streams) ? '' : (ep.released && new Date(ep.released) > new Date()) || streams.some(x => x.ckNotice) ? 'Not out yet' : 'Getting this ready'); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
+    if (!(noList && streams.some(s => !s.ckNotice))) { epNoPlay(streams[0]?.ckBlocked || planOf(streams) ? '' : (ep.released && new Date(ep.released) > new Date()) || streams.some(x => x.ckNotice) ? 'Not out yet' : 'Not ready yet'); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
     if (streams[0]?.ckBlocked) {   // device limit: banner, no stream rows (AJ Oct 16)
         $('ep-note').textContent = 'Too many devices are watching on this account.';
         planBanner('many');
@@ -3739,7 +3749,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
         return;
     }
     if (planOf(streams)) { noPlay(); holder.replaceChildren(planCard(planOf(streams))); return; }
-    if (!streams.length) { noPlay('Getting this ready'); holder.innerHTML = '<div class="muted">Getting this ready — try again in a minute.</div>'; return; }
+    if (!streams.length) { noPlay('Not ready yet'); holder.innerHTML = '<div class="muted">We’re still finding a copy of this one, so there’s nothing to play yet. Check back in a few minutes.</div>'; return; }
     const start = (st, zero) => {
         if (!S.guest && cur?.meta) {
             pushContinueLocal({ id: sid.split(':')[0], type, name: cur.meta.name, poster: cur.meta.poster || '' });

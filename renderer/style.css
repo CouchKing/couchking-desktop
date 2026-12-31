@@ -1122,3 +1122,17 @@ button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s e
   #episode-body.ep-pb:not(.ep-list) .d-btns { margin:.7rem 0 .4rem !important; }
 }
 button.pbtn.off { filter:grayscale(1); opacity:.6; pointer-events:none; box-shadow:none; animation:none; }
+/* a notice card (Not out yet, with its air date) keeps its full two lines in the slim list */
+@media (min-width:1000px) {
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream.ck-notice { display:block; padding:.7rem 1rem; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream.ck-notice .stream-title { white-space:normal; }
+  #episode-body.ep-pb:not(.ep-list) #ep-streams .stream.ck-notice .stream-note { display:block; }
+}
+/* "Not out yet" and other notices read as a real banner (AJ Dec 31), not a faint dashed outline lost on the background picture */
+.stream.ck-notice, #episode-body.ep-pb:not(.ep-list) #ep-streams .stream.ck-notice { display:block; cursor:default; background:rgba(22,18,42,.92); border:1px solid rgba(255,255,255,.14); border-left:4px solid var(--accent);
+  border-radius:14px; padding:1rem 1.25rem; max-width:620px; box-shadow:0 10px 30px rgba(0,0,0,.4); }
+.stream.ck-notice:hover { background:rgba(22,18,42,.92); }
+.stream.ck-notice .stream-top { display:block; margin-bottom:.25rem; }
+.stream.ck-notice b { color:#fff; font-size:1.15rem; }
+.stream.ck-notice .stream-title { color:var(--fg); font-size:1.02rem; white-space:normal; }
+.stream.ck-notice .stream-note { display:block; color:var(--accent); font-weight:700; font-size:.98rem; margin-top:.25rem; }
