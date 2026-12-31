@@ -1136,3 +1136,14 @@ button.pbtn.off { filter:grayscale(1); opacity:.6; pointer-events:none; box-shad
 .stream.ck-notice b { color:#fff; font-size:1.15rem; }
 .stream.ck-notice .stream-title { color:var(--fg); font-size:1.02rem; white-space:normal; }
 .stream.ck-notice .stream-note { display:block; color:var(--accent); font-weight:700; font-size:.98rem; margin-top:.25rem; }
+
+/* the episode picture fades in softly on its reserved card instead of popping in */
+#episode-body.ep-pb .ep-still img { opacity:0; transition:opacity .28s ease; }
+#episode-body.ep-pb .ep-still img.in { opacity:1; }
+
+#episode-backdrop { animation:none; opacity:0; transition:opacity .35s ease; }
+#episode-backdrop.in { opacity:.5; }
+/* the stream-list version of the episode page is the SAME size and spot as the Play version (AJ Dec 31): only what sits under the header differs */
+#episode-body.ep-pb.ep-list { padding-top:clamp(1rem,13vh,8rem); }
+#episode-body.ep-pb.ep-list .ep-head { grid-template-columns:minmax(0,1fr) minmax(0,440px); }
+@media (max-width:900px) { #episode-body.ep-pb.ep-list { padding-top:.5rem; } #episode-body.ep-pb.ep-list .ep-head { grid-template-columns:minmax(0,1fr); } }

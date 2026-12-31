@@ -3186,7 +3186,7 @@ async function detail(t) {
     if (['home', 'search', 'discover', 'library', 'livetv'].includes(page)) detailBackTo = page;
     const fromEp = page === 'episode';   // back from an episode keeps its own spot
     cur = { imdb, type: t.type, meta, t: { ...t, id: imdb } };
-    if (!fromEp && t.type === 'series' && currentEp(imdb, meta)) { const db = $('detail-body'); if (db) db.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 900); } else landShow();
+    if (!fromEp && t.type === 'series' && currentEp(imdb, meta)) { const db = $('detail-body'); if (db) db.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 900); } else if (!fromEp) landShow();
     dismissNewEpsBadge(imdb, meta);   // opening the show clears its "+N" badge everywhere
     nav('detail');
     $('detail-backdrop').style.backgroundImage = meta.background ? `url('${ckBg(meta.background)}')` : '';
@@ -3285,7 +3285,7 @@ async function detail(t) {
         // This resolves the best stream, then runs the same lean-pick download flow.
         if (hasService() && ck.dlStart) $('d-download')?.addEventListener('click', () => downloadFor(imdb, meta.name, meta));
     }
-    else { seasons(meta); if (!fromEp) landOnEpisode(imdb); else landShow(); }
+    else { seasons(meta); if (!fromEp) landOnEpisode(imdb); }   // back from an episode: its Back button shows the page once it is placed
 }
 /** Nothing to resume: what ▶ Play starts. A movie that's out, or the first episode they haven't seen. */
 function firstPlay(st, id, type, meta) {
@@ -3518,10 +3518,30 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     cur = { imdb: meta.id, type: 'series', meta, t: { ...t, id: meta.id } };
     const sid = `${meta.id}:${ep.season}:${ep.episode}`;
     const label = `${meta.name} S${ep.season}E${ep.episode}`;
+    const epY0 = page === 'detail' ? ($('content')?.scrollTop || 0) : 0;   // where the list was, for Back
     nav('episode');
-    $('episode-backdrop').style.backgroundImage =
-        (meta.background || ep.thumbnail || meta.poster) ? `url('${ckBg(meta.background) || ep.thumbnail || meta.poster}')` : '';
-    $('ep-back').onclick = () => detail(cur.t);
+    {   // the background fades in once it has loaded
+        const bd = $('episode-backdrop'), u = (meta.background || ep.thumbnail || meta.poster) ? (ckBg(meta.background) || ep.thumbnail || meta.poster) : '';
+        if (bd.dataset.u !== u) { bd.dataset.u = u; bd.classList.remove('in'); bd.style.backgroundImage = '';
+            if (u) { const im = new Image(); const show = () => { if (bd.dataset.u !== u) return; bd.style.backgroundImage = `url('${u}')`; bd.classList.add('in'); };
+                im.onload = show; im.onerror = show; im.src = u; } }
+    }
+    // Back: the list comes back hidden and shows only once it is where they were (no top-then-jump)
+    $('ep-back').onclick = () => {
+        const b0 = $('detail-body'); if (b0 && epY0 > 0) { b0.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 1200); }
+        const id = meta.id;
+        Promise.resolve(detail(cur.t)).then(() => {
+            if (!(epY0 > 0) || page !== 'detail') return landShow();
+            const sc = $('content'), till = Date.now() + 4000; let mine = true, held = 0;
+            const stop = () => { mine = false; };
+            for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) sc.addEventListener(ev, stop, { once: true, passive: true });
+            const go = () => { if (!mine || page !== 'detail' || cur?.imdb !== id || Date.now() > till) return landShow();
+                const was = Math.abs(sc.scrollTop - epY0) <= 2; if (!was) sc.scrollTop = epY0; held = was ? held + 1 : 0;
+                if (held >= 2) requestAnimationFrame(landShow);
+                setTimeout(go, 120); };
+            go();
+        });
+    };
     const body = $('episode-body');
     const st = pstate();
     const [p, d] = String((st.positions || {})[sid] || '').split('|').map(Number);
@@ -3532,7 +3552,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     // beside it, its name big, Play / Start from beginning / Mark watched in one row, the block a little lower
     body.classList.add('ep-pb'); body.classList.toggle('ep-list', listOn());   // same page with the stream list on (AJ Dec 31): the list sits under the header
     body.innerHTML = `<div class="ep-head">
-        ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
+        ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" onload="this.classList.add('in')" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
             onerror="if (this.dataset.small && this.src !== this.dataset.small) { this.src = this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
         <div class="ep-left">
         ${meta.logo ? `<img class="ep-logo" src="${meta.logo}">` : `<h2>${meta.name}</h2>`}
