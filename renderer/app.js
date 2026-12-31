@@ -23,8 +23,8 @@ const planOver = () => !S.guest && !!S.access?.expires && S.access.daysLeft < 0;
 const JOIN = 'couchking.app/join';
 const PLAN = {   // title, what to do, before the link, button
     over: ['Your subscription ended', 'Subscribe to keep watching.', 'Subscribe at', 'Subscribe'],
-    live: ['Live TV isn’t part of your plan', 'Add it any time and it shows up here.', 'Add it at', 'Add to my plan'],
-    stream: ['Movies and shows aren’t part of your plan', 'Add them any time and they show up here.', 'Add them at', 'Add to my plan'],
+    live: ['Live TV isn’t part of your plan', 'Add it any time and it shows up here.', 'Manage your plan at', 'Manage my plan'],
+    stream: ['Movies and shows aren’t part of your plan', 'Add them any time and they show up here.', 'Manage your plan at', 'Manage my plan'],
     many: ['Too many devices', 'Every device on your plan is in use. Stop one, then press play again.', 'Need more? Add devices at', 'Add devices'],
 };
 const joinHref = () => 'https://couchking.app/join' + (S.access?.own === false || !S.email ? '' : '#e=' + encodeURIComponent(S.email));
