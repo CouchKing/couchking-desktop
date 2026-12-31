@@ -1793,8 +1793,8 @@ function posterEl(t, opts = {}) {
     d.onclick = (e) => {
         if (d._lp) { d._lp = false; return; }                 // long-press already handled it
         if (e.target.classList.contains('cw-x')) return;
-        // Continue Watching picks up right where they were; with Play buttons on it opens the title's page, where Resume and Start from beginning are (AJ Dec 30)
-        opts.removable && hasService() && listOn() ? resumeTitle(t) : detail(t);
+        // Continue Watching plays right where they were, or opens the title's page with its episode list (Settings → "Continue Watching opens", default Play; its own setting next to Play buttons, AJ Dec 30 evening)
+        opts.removable && hasService() && !PREF('cwtitle', false) ? resumeTitle(t) : detail(t);
     };
     if (opts.removable) d.querySelector('.cw-x').onclick = () => removeContinue(t, d);
     // long-press (touch) / right-click (desktop) → native-style action sheet
@@ -2630,6 +2630,7 @@ function kidsSettings() {
     card.appendChild(toggleRow('Autoplay next episode', () => PREF('autonext', true), () => SETPREF('autonext', !PREF('autonext', true))));
     pick('Ask "Are you still watching?"', stillOpts(), stillEps(), n => SETPREF('stilleps', n));
     card.appendChild(toggleRow('Play buttons', () => !listOn(), listFlip));
+    pick('Continue Watching opens', CW_OPENS, !!PREF('cwtitle', false), v => SETPREF('cwtitle', v));
     card.appendChild(toggleRow('Subtitles', () => PREF('sublang', 'off') !== 'off', () => SETPREF('sublang', PREF('sublang', 'off') === 'off' ? 'en' : 'off')));
     pick('Subtitle size', [['Small', 0.8], ['Normal', 1], ['Large', 1.3], ['Huge', 1.6]], PREF('subscale', 1), v => SETPREF('subscale', v));
     const btns = document.createElement('div'); btns.className = 'ck-ask-btns';
@@ -3074,8 +3075,8 @@ async function detail(t) {
         <div class="d-meta">${meta.year || ''}${meta.runtime ? ' · ' + meta.runtime : ''} · ⭐ ${meta.imdbRating || '—'}${(meta.genres || []).length ? ' · ' + meta.genres.slice(0, 3).join(', ') : ''}</div>
         <div class="d-desc">${meta.description || ''}</div>
         <div class="d-btns">
-          <button class="primary hidden" id="d-resume"></button>
-          <button class="ghost hidden" id="d-restart">↺ Start from beginning</button>
+          <button class="primary pbtn hidden" id="d-resume"></button>
+          <button class="ghost rbtn hidden" id="d-restart">${RESTART_FACE}</button>
           ${t.type === 'movie' && hasService() && ck.dlStart ? `<button class="ghost" id="d-download">⬇ Download</button>` : ''}
           <button class="ghost hidden" id="d-trailer">Trailer</button>
           <button class="ghost" id="d-list"></button>
@@ -3142,7 +3143,7 @@ async function detail(t) {
         const go = on ? at || firstPlay(st, imdb, t.type, meta) : null;
         $('d-resume').classList.toggle('hidden', !go); $('d-restart').classList.toggle('hidden', !at?.pos);
         if (!go) return;
-        $('d-resume').textContent = (at?.pos ? '▶ Resume' : '▶ Play') + (go.ep ? ` S${go.ep.season} E${go.ep.episode}` : '') + (at?.pos ? ` at ${fmt(at.pos / 1000)}` : '');
+        playFace($('d-resume'), !!at?.pos, [go.ep ? `S${go.ep.season} E${go.ep.episode}` : '', at?.pos ? `from ${fmt(at.pos / 1000)}` : ''].filter(Boolean).join(' · '));
         const run = (zero) => episodePage(cur.t, meta, go.ep, true, zero);
         $('d-resume').onclick = () => run(false); $('d-restart').onclick = () => run(true);
         const all = () => episodePage(cur.t, meta, go.ep, false, false, true);
@@ -3171,7 +3172,9 @@ function firstPlay(st, id, type, meta) {
     const w = new Set(st.watchedIds || []);
     const eps = (meta.videos || []).filter(v => v.season > 0 && v.released && out(v)).sort((a, b) => a.season - b.season || a.episode - b.episode);
     let last = -1; eps.forEach((v, i) => { if (w.has(`${id}:${v.season}:${v.episode}`)) last = i; });
-    const ep = eps.slice(last + 1)[0] || eps[0]; return ep ? { ep } : null;   // seen it all: Play starts it over at the first episode
+    // seen it all: Play starts it over at the first episode. Caught up with more still to come: no button (it said "Play S1 E1" while the next episode wasn't out, AJ Dec 30)
+    const more = (meta.videos || []).some(v => v.season > 0 && !(v.released && out(v)));
+    const ep = eps.slice(last + 1)[0] || (more ? null : eps[0]); return ep ? { ep } : null;
 }
 // every episode out is marked and none of the last season is still to come: the show itself is watched too
 function finishedByMarks(id, meta, eps) {
@@ -3379,7 +3382,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
             (ep.released || '').slice(0, 10), ep.name].filter(Boolean).join('  ·  ')}</div>
         ${resumePct > 0 ? `<div class="ep-resume">Resume from ${resumePct}%</div>` : ''}
         ${ep.overview || ep.description ? `<div class="d-desc" style="margin:.5rem 0">${ep.overview || ep.description || ''}</div>` : ''}
-        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary hidden" id="ep-play"></button><button class="ghost hidden" id="ep-restart">↺ Start from beginning</button></div>
+        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary pbtn hidden" id="ep-play"></button><button class="ghost rbtn hidden" id="ep-restart">${RESTART_FACE}</button></div>
         <button class="ghost small" id="ep-watched"></button>
         <div class="row-label${noList ? ' hidden' : ''}" id="ep-sl">Streams</div>
         <div class="muted" id="ep-note">Finding streams…</div>
@@ -3387,7 +3390,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     const paintWt = () => {
         const [p, d] = String((pstate().positions || {})[sid] || '').split('|').map(Number);
         const rp = p > 60000 && d > 0 && p / d < 0.92;
-        if ($('ep-play')) { $('ep-play').textContent = rp ? `▶ Resume at ${fmt(p / 1000)}` : '▶ Play'; $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
+        if ($('ep-play')) { playFace($('ep-play'), !!rp, rp ? `from ${fmt(p / 1000)}` : ''); $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
         $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? 'Watched' : 'Mark watched';
     };
     const wt = $('ep-watched');
@@ -3398,6 +3401,14 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     // a just-aired episode is usually still CACHING — poll every 15s (up to ~3 min) and
     // fill streams in the moment the download lands (same rule as the Firestick)
     const token = ++epPollToken;
+    // Play buttons on: Play / Resume is there at once; a press before the streams are in plays as soon as they are (AJ Dec 30)
+    let epWant = null;
+    const epNoPlay = () => { for (const id of ['ep-play', 'ep-restart']) { $(id)?.classList.add('hidden'); $(id)?.classList.remove('wait'); } };
+    if (noList && !autoplay && (!ep.released || new Date(ep.released) <= new Date())) {
+        $('ep-play').classList.remove('hidden'); paintWt(); $('ep-note').classList.add('hidden');
+        $('ep-play').onclick = () => { epWant = false; $('ep-play').classList.add('wait'); const sub = $('ep-play').querySelector('.pb-s'); if (sub) sub.textContent = 'Loading…'; else $('ep-play').querySelector('.pb-x')?.insertAdjacentHTML('beforeend', '<span class="pb-s">Loading…</span>'); };
+        $('ep-restart').onclick = () => { epWant = true; $('ep-restart').classList.add('wait'); };
+    }
     const base = S.addons[0].url.replace(/\/$/, '');
     let streams = [], tries = 0;
     const fetchStreams = async () =>
@@ -3405,13 +3416,14 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     streams = await fetchStreams();
     const aired = !ep.released || new Date(ep.released) <= new Date();
     while (!streams.length && aired && tries < 12 && token === epPollToken && page === 'episode') {
-        $('ep-note').textContent = 'Getting this episode ready — it’ll appear here in a minute or two…';
+        $('ep-note').textContent = 'Getting this episode ready — it’ll appear here in a minute or two…'; $('ep-note').classList.remove('hidden');
         await new Promise(r => setTimeout(r, 15000));
         if (token !== epPollToken || page !== 'episode') return;
         streams = await fetchStreams();
         tries++;
     }
     if (token !== epPollToken) return;
+    if (!(noList && streams.some(s => !s.ckNotice))) { epNoPlay(); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
     if (streams[0]?.ckBlocked) {   // device limit: banner, no stream rows (AJ Oct 16)
         $('ep-note').textContent = 'Too many devices are watching on this account.';
         planBanner('many');
@@ -3435,10 +3447,11 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     if (noList && first) {   // no list: Play / Resume and Start from beginning play the first stream
         $('ep-play').onclick = () => playEpisodeStream(first, meta, ep, sid, label);
         $('ep-restart').onclick = () => playEpisodeStream(first, meta, ep, sid, label, true);
-        $('ep-play').classList.remove('hidden'); paintWt();
+        $('ep-play').classList.remove('hidden', 'wait'); $('ep-restart').classList.remove('wait'); paintWt();
         const all = () => episodePage(t, meta, ep, false, false, true);
         holdList($('ep-play'), all); holdList($('ep-restart'), all);
-        if (autoplay) playEpisodeStream(first, meta, ep, sid, label, fromZero);
+        if (epWant !== null && page === 'episode') playEpisodeStream(first, meta, ep, sid, label, epWant);   // pressed while the streams were loading
+        else if (autoplay) playEpisodeStream(first, meta, ep, sid, label, fromZero);
         return;
     }
     $('ep-sl')?.classList.remove('hidden');
@@ -3537,19 +3550,33 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     if (!hasService()) return;   // tracker shell: no stream fetches without a service
     const holder = $('d-streams');
     holder.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span>Finding streams…</div>';
+    // Play buttons on, a movie: Play / Resume is there the moment the page opens. A press before the streams are in is kept
+    // and plays the first one as soon as it is ("just take longer to load if you have to", AJ Dec 30)
+    let want = null;
+    const mvBtns = !sid.includes(':') && $('d-resume');
+    const noPlay = () => { if (!mvBtns || !$('d-resume')) return; dPlayPaint = null; for (const id of ['d-resume', 'd-restart']) { $(id).classList.add('hidden'); $(id).classList.remove('wait'); } };
+    if (mvBtns && o.buttons && !autoFirst) {
+        const at = resumeSpot(sid, 'movie');
+        playFace($('d-resume'), !!at?.pos, at?.pos ? `from ${fmt(at.pos / 1000)}` : '');
+        $('d-resume').classList.remove('hidden', 'wait'); $('d-restart').classList.remove('wait'); $('d-restart').classList.toggle('hidden', !at?.pos);
+        const press = (zero, b) => () => { want = zero; b.classList.add('wait'); if (!zero) playFace(b, !!at?.pos, 'Loading…'); };
+        $('d-resume').onclick = press(false, $('d-resume')); $('d-restart').onclick = press(true, $('d-restart'));
+        holder.innerHTML = '';
+    }
     const base = S.addons[0].url.replace(/\/$/, '');
     const type = sid.includes(':') ? 'series' : 'movie';
     const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 });
     const streams = d?.streams || [];
     // VOD device limit (AJ Oct 16 "a banner that pops up, no streams"): same centered
     // modal as the Live TV slots banner, nothing else rendered.
+    if (!holder.isConnected) return;   // they went somewhere else meanwhile
     if (streams[0]?.ckBlocked) {
-        holder.innerHTML = '';
+        holder.innerHTML = ''; noPlay();
         planBanner('many');
         return;
     }
-    if (planOf(streams)) { holder.replaceChildren(planCard(planOf(streams))); return; }
-    if (!streams.length) { holder.innerHTML = '<div class="muted">Getting this ready — try again in a minute.</div>'; return; }
+    if (planOf(streams)) { noPlay(); holder.replaceChildren(planCard(planOf(streams))); return; }
+    if (!streams.length) { noPlay(); holder.innerHTML = '<div class="muted">Getting this ready — try again in a minute.</div>'; return; }
     const start = (st, zero) => {
         if (!S.guest && cur?.meta) {
             pushContinueLocal({ id: sid.split(':')[0], type, name: cur.meta.name, poster: cur.meta.poster || '' });
@@ -3559,17 +3586,18 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     };
     const _auto0 = streams.find(s => !s.ckNotice);
     const movie = !sid.includes(':') && $('d-resume');
-    if (movie && !(o.buttons && _auto0)) { dPlayPaint = null; $('d-resume').classList.add('hidden'); $('d-restart').classList.add('hidden'); }
+    if (movie && !(o.buttons && _auto0)) noPlay();
     if (movie && o.buttons && _auto0) {   // Play buttons: no list, the first stream plays. Nothing to play = the rows below say why (not out yet…)
         holder.innerHTML = '';
         dPlayPaint = () => { if (!$('d-resume')) return; const at = resumeSpot(sid, 'movie');
-            $('d-resume').textContent = at?.pos ? `▶ Resume at ${fmt(at.pos / 1000)}` : '▶ Play';
-            $('d-resume').classList.remove('hidden'); $('d-restart').classList.toggle('hidden', !at?.pos); };
+            playFace($('d-resume'), !!at?.pos, at?.pos ? `from ${fmt(at.pos / 1000)}` : '');
+            $('d-resume').classList.remove('hidden', 'wait'); $('d-restart').classList.remove('wait'); $('d-restart').classList.toggle('hidden', !at?.pos); };
         dPlayPaint();
         $('d-resume').onclick = () => start(_auto0); $('d-restart').onclick = () => start(_auto0, true);
         const all = () => pickStream(sid, label);
         holdList($('d-resume'), all); holdList($('d-restart'), all);
-        if (autoFirst && page === 'detail' && holder.isConnected) start(_auto0);
+        if (want !== null && page === 'detail' && holder.isConnected) start(_auto0, want);   // pressed while the streams were loading
+        else if (autoFirst && page === 'detail' && holder.isConnected) start(_auto0);
         return;
     }
     if (autoFirst && _auto0) { start(_auto0); return; }
@@ -4709,6 +4737,10 @@ let titleRepaint = null;   // the open title / episode page: its Play / Resume b
 // Settings → "Play buttons" (AJ Dec 30), OFF unless turned on, per profile, same on every device: a title shows Play / Resume and Start from beginning, and the
 // first stream plays. Hold or right-click a button (or an episode) → Stream list shows every stream. Off = the stream list, as before.
 const listOn = () => !PREF('playbtns', false);
+const CW_OPENS = [['Play', false], ['Episode list', true]];   // what a Continue Watching tile does; its own setting, whatever Play buttons is set to
+// the face of a Play / Resume button: round play mark, the word, and a small second line (episode, saved spot)
+const playFace = (b, resume, sub) => { b.innerHTML = `<span class="pb-ic"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span><span class="pb-x"><span class="pb-t">${resume ? 'Resume' : 'Play'}</span>${sub ? `<span class="pb-s">${sub}</span>` : ''}</span>`; b.setAttribute('aria-label', (resume ? 'Resume ' : 'Play ') + (sub || '')); };
+const RESTART_FACE = '<svg class="rb-ic" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg><span>Start from beginning</span>';
 const HOLD_SAY = () => (matchMedia('(pointer:coarse)').matches ? 'Hold' : 'Right-click');
 const listFlip = () => { SETPREF('playbtns', listOn()); if (!listOn()) toast(HOLD_SAY() + ' Play to see the stream list'); };
 /** Hold (touch) or right-click a Play button: the stream list is still one step away. */
@@ -4726,7 +4758,7 @@ function holdList(el, show) {
 // showSettings / showPlayerSettings / showShelfPicker / showAddons / showAbout) ----------
 // local key ↔ account prefs key (the tvstate prefs blob every device shares)
 const PREF_MAP = { autonext: 'autoplayNext', subscale: 'subScale', blur: 'blurUnwatched', titles: 'showTitles',
-                   seek: 'seekStep', stilleps: 'stillEps', playbtns: 'playButtons', sublang: 'subLang', audlang: 'audioLang', subbg: 'subBg',
+                   seek: 'seekStep', stilleps: 'stillEps', playbtns: 'playButtons', cwtitle: 'cwTitlePage', sublang: 'subLang', audlang: 'audioLang', subbg: 'subBg',
                    suboutline: 'subOutline', subpos: 'subPos',
                    // per-profile accent color (AJ Oct 23 parity) — rides the same synced prefs
                    // blob, so changing it on any device follows you to every device
@@ -4976,6 +5008,12 @@ function playerSettings() {
             SETPREF('autonext', !PREF('autonext', true)); rebuild();
         }));
         body.appendChild(toggleRow('Play buttons', () => !listOn(), listFlip));
+        const cwRow = settingRow('Continue Watching opens', '');
+        const cwSel = document.createElement('select'); cwSel.className = 'srow-select'; cwSel.setAttribute('aria-label', 'Continue Watching opens');
+        CW_OPENS.forEach(([t, v], i) => cwSel.add(new Option(t, i, false, v === !!PREF('cwtitle', false))));
+        cwSel.onchange = () => SETPREF('cwtitle', CW_OPENS[+cwSel.value][1]);
+        cwRow.querySelector('.srow-value').replaceWith(cwSel); cwRow.querySelector('.srow-chev').remove();
+        body.appendChild(cwRow);
         const askRow = settingRow('Ask "Are you still watching?"', '');
         const askSel = document.createElement('select'); askSel.className = 'srow-select';
         stillOpts().forEach(([t, n]) => askSel.add(new Option(t, n, false, n === stillEps())));

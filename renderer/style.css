@@ -1021,3 +1021,19 @@ html.has-sess #view-auth { display: none; }
 #ep-streams .ck-plan img,#d-streams .ck-plan img{grid-row:1/7;width:128px;height:128px;margin:0}
 #ep-streams .ck-plan .bt,#d-streams .ck-plan .bt{justify-content:flex-start;margin-top:.9rem}#ep-streams .ck-plan .at,#d-streams .ck-plan .at{margin-top:.6rem}}
 .ck-plan-ov.in-player{position:absolute;background:#0B0914;z-index:60}
+
+/* Play / Resume and Start from beginning (Play buttons setting) — AJ Dec 30: "can the play/resume look better" */
+button.pbtn { display:inline-flex; align-items:center; gap:.75rem; min-height:56px; padding:.55rem 1.6rem .55rem .7rem; border-radius:999px; text-align:left;
+  background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent) 55%); box-shadow:0 8px 26px color-mix(in srgb, var(--accent) 45%, transparent);
+  font-size:1.08rem; letter-spacing:.01em; transition:transform .12s ease, filter .12s ease, box-shadow .12s ease; }
+button.pbtn:hover, button.pbtn:focus-visible { background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent) 55%); filter:brightness(1.1); transform:translateY(-1px); box-shadow:0 10px 30px color-mix(in srgb, var(--accent) 60%, transparent); }
+button.pbtn:active { transform:scale(.98); }
+.pbtn .pb-ic { flex:none; width:40px; height:40px; border-radius:50%; background:#fff; color:var(--accent); display:grid; place-items:center; padding-left:2px; }
+.pbtn .pb-x { display:flex; flex-direction:column; line-height:1.15; }
+.pbtn .pb-s { font-size:.78rem; font-weight:600; opacity:.88; margin-top:.1rem; white-space:nowrap; }
+button.rbtn { display:inline-flex; align-items:center; gap:.5rem; min-height:56px; padding:.55rem 1.4rem; border-radius:999px; background:rgba(255,255,255,.06); border:1.5px solid rgba(255,255,255,.2); transition:background .12s ease, border-color .12s ease; }
+button.rbtn:hover, button.rbtn:focus-visible { background:rgba(255,255,255,.13); border-color:rgba(255,255,255,.45); }
+.rbtn .rb-ic { font-size:1.15rem; line-height:1; }
+@media (max-width:640px) { button.pbtn, button.rbtn { justify-content:center; } button.rbtn { padding:.55rem 1rem; } }
+button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s ease-in-out infinite alternate; }
+@keyframes pbwait { from { opacity:1; } to { opacity:.55; } }
