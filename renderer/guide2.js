@@ -292,6 +292,12 @@ _build(keepRowIndex) {
             .map(p => ({ s: +p.s, e: +p.e, t: p.t || '' })),
     });
     const rows = [];
+    // ★ Favorites lead, above the live games, like the TV app (AJ Dec 30)
+    const favCh = d.channels.filter(c => favs.has(c.id));
+    if (favCh.length) {
+        rows.push({ header: '★ Favorites' });
+        for (const c of favCh) rows.push({ ch: chOf(c) });
+    }
     if (this.day === 0 && this.games) {
         const byId = new Map(d.channels.map(c => [String(c.id), c]));
         const seen = new Set();
@@ -321,11 +327,6 @@ _build(keepRowIndex) {
             }
         }
         if (mine.length) rows.unshift({ header: '⭐ YOUR TEAMS — LIVE' }, ...mine);
-    }
-    const favCh = d.channels.filter(c => favs.has(c.id));
-    if (favCh.length) {
-        rows.push({ header: '★ Favorites' });
-        for (const c of favCh) rows.push({ ch: chOf(c) });
     }
     // every section ONCE, in the TV app's order (the server sends a mainstream block and then
     // the full lineup, so Sports/News/Movies… used to show up twice). Upcoming leads; the two
@@ -466,7 +467,7 @@ _holdOn(hit, c) {
     if (hit.inCh && !up) { this._toggleFav(c); return; }
     const fd = this._feedsFor(c.id);
     if (fd) this._feedMenu(hit, fd);
-    else this._tip(hit, 'Hold the channel name to add it to Favorites');
+    else this._tip(hit, (hit.touch ? 'Hold' : 'Right-click') + ' the channel name to add it to Favorites');
 },
 
 // the game on this channel right now (or about to start), with every channel carrying it
@@ -662,7 +663,7 @@ _bind() {
         if (e.pointerType === 'touch') lpT = setTimeout(() => {
             if (dragged || !down) return;
             down = null;
-            const hit = this._hitAt(e);
+            const hit = this._hitAt(e); if (hit) hit.touch = true;
             const row = hit && this.rows[hit.row];
             if (row && row.ch) { this._applyHit(hit); this._holdOn(hit, row.ch); }
         }, 550);

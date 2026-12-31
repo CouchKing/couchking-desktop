@@ -1402,14 +1402,22 @@ function _lvRowMobile(grid, m, g, guideList, fmtT) {
     grid.appendChild(r);
 }
 let _lvLockChk = { at: 0, d: null };
+// A "locked" answer is never taken from a saved copy and not trusted for long (AJ Dec 30: gave himself Live TV back,
+// refreshed, and it stayed locked ~5 min: the browser kept the old answer). Locked -> asked again fresh, right away.
+const _lvIsLock = d => (d?.metas || []).length === 1 && d.metas[0].id === 'cklive:upgrade';
+const _lvLockFetch = async () => {
+    let d = await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}.json`);
+    if (_lvIsLock(d)) d = (await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}/t=${Date.now()}.json`).catch(() => null)) || d;
+    return { at: Date.now(), d };
+};
 // live access for the Settings gate (TV "liveok" parity, AJ Nov 15): reuse livetvPage's
 // 5-min memoized lock probe. Unknown (probe failed) reads as locked — same as the TV's
 // default-false liveok pref; the row shows up once a probe lands.
 async function lvLiveOk() {
     if (!S.liveCat) return false;
     try {
-        if (!_lvLockChk.d || Date.now() - _lvLockChk.at > 300e3)
-            _lvLockChk = { at: Date.now(), d: await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}.json`) };
+        if (!_lvLockChk.d || Date.now() - _lvLockChk.at > (_lvIsLock(_lvLockChk.d) ? 15e3 : 300e3))
+            _lvLockChk = await _lvLockFetch();
     } catch {}
     const m = _lvLockChk.d?.metas;
     if (!Array.isArray(m)) return false;
@@ -1433,8 +1441,8 @@ async function livetvPage() {
     // no chips, no guide, no clickable tiles. The catalog returns a single cklive:upgrade
     // marker when the key isn't entitled. Verdict memoized 5 min — this probe round-tripped
     // the addon on EVERY chip click and held the whole page hostage to the network.
-    if (!_lvLockChk.d || Date.now() - _lvLockChk.at > 300e3)
-        _lvLockChk = { at: Date.now(), d: await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}.json`) };
+    if (!_lvLockChk.d || Date.now() - _lvLockChk.at > (_lvIsLock(_lvLockChk.d) ? 15e3 : 300e3))
+        _lvLockChk = await _lvLockFetch();
     const lockChk = _lvLockChk.d;
     lvLocked = '';
     if ((lockChk?.metas || []).length === 1 && lockChk.metas[0].id === 'cklive:upgrade' && !planOver()) {
