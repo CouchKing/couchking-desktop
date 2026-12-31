@@ -428,8 +428,11 @@ async function _lvPlayCh(id, name, guideList, busyEl, adoptMedia) {
                        chid: id, fav: _lvIsFav(id), isFav: _lvIsFav,
                        lastCh: _lastCh, lastName: _lastName, lastLogo: _lastLogo,
                        onFav: async (cid, on) => {
-                           await j(`${SERVICE}/live/${S.subKey}/fav?id=${encodeURIComponent(String(cid).replace(/^cklive:/, ""))}&on=${on ? 1 : 0}&p=${encodeURIComponent(S.pid || "")}`, { method: 'POST' });
+                           // false = not saved: the player puts its star back (Dec 31)
+                           const r = await ck.http({ url: `${SERVICE}/live/${S.subKey}/fav?id=${encodeURIComponent(String(cid).replace(/^cklive:/, ""))}&on=${on ? 1 : 0}&p=${encodeURIComponent(S.pid || "")}`, method: 'POST' }).catch(() => null);
                            _lvGuideBust();
+                           if (!(r && (r.ok === true || (r.status >= 200 && r.status < 300)))) { toast("Couldn't save that favorite. Try again."); return false; }
+                           return true;
                        },
                        guide: guideList, onTune: async (cid) => {
                            const st = await _lvTune(cid);
@@ -1079,7 +1082,7 @@ async function lvRenderGuide(grid) {
             ev.stopPropagation();
             const on = !fv.classList.contains('on');
             fv.classList.toggle('on', on);
-            _lvFavSet(fv.dataset.fav, on);
+            _lvFavSet(fv.dataset.fav, on).then(ok => { if (ok === false) fv.classList.toggle('on', !on); });
             return;
         }
         const chEl = ev.target.closest('[data-ch]');
@@ -1100,7 +1103,7 @@ async function lvRenderGuide(grid) {
                 const on = !(_lvGuideCache.d?.favs || []).includes(r.dataset.ch);
                 r.querySelector('.lvm-star')?.classList.toggle('off', !on);
                 toast(on ? '★ Added to favorites' : 'Removed from favorites');
-                _lvFavSet(r.dataset.ch, on);
+                _lvFavSet(r.dataset.ch, on).then(ok => { if (ok === false) r.querySelector('.lvm-star')?.classList.toggle('off', on); });
             }, 550);
         };
         grid.ontouchmove = grid.ontouchend = grid.ontouchcancel = () => clearTimeout(lpT);
@@ -1289,14 +1292,14 @@ async function lvRenderUpcoming(grid) {
 // the next fetch made a fresh star look broken (AJ Sep 17 "doesn't add until i refresh")
 let _lvFavGateId = '', _lvFavGateAt = 0;
 async function _lvFavSet(id, on) {
-    if (lvLocked) { lvNoPlay(); return; }   // look-only guide: favorites come with Live TV
+    if (lvLocked) { lvNoPlay(); return false; }   // look-only guide: favorites come with Live TV
     // 1.2s per-channel double-fire guard (Android favToggle parity, Nov 14): fav POSTs
     // could land in identical pairs — add-then-remove = a star that silently un-stars.
     // Gated HERE at the single choke point, never also at callers (second gate eats the first).
     const _fg = Date.now();
     if (id === _lvFavGateId && _fg - _lvFavGateAt < 1200) return;
     _lvFavGateId = id; _lvFavGateAt = _fg;
-    const d0 = _lvGuideCache.d;
+    const d0 = _lvGuideCache.d, was = d0 ? { favs: d0.favs, favChannels: d0.favChannels } : null;
     if (d0) {
         d0.favs = (d0.favs || []).filter(x => x !== id);
         d0.favChannels = (d0.favChannels || []).filter(c => c.id !== id);
@@ -1306,15 +1309,29 @@ async function _lvFavSet(id, on) {
             if (full) d0.favChannels.push(full);
         }
     }
-    await j(`${SERVICE}/live/${S.subKey}/fav?id=${encodeURIComponent(id)}&on=${on ? 1 : 0}&p=${encodeURIComponent(S.pid || "")}`, { method: 'POST' });
+    // the answer is CHECKED (Dec 31): a save the server refused or that never arrived left the star showing a change
+    // that had not happened, and it "came back" on the next refresh. Now the star goes back at once and says so.
+    const r = await ck.http({ url: `${SERVICE}/live/${S.subKey}/fav?id=${encodeURIComponent(id)}&on=${on ? 1 : 0}&p=${encodeURIComponent(S.pid || "")}`, method: 'POST' }).catch(() => null);
+    if (!(r && (r.ok === true || (r.status >= 200 && r.status < 300)))) {
+        if (d0 && was) { d0.favs = was.favs; d0.favChannels = was.favChannels; }
+        _lvFavGateAt = 0;   // trying again straight away is allowed
+        toast("Couldn't save that favorite. Try again.");
+        try { const g = page === 'livetv' && $('livetv-grid') && $('livetv-grid').__ckg2; if (g && _lvGuideCache.d) g.refresh(_lvGuideCache.d); } catch {}
+        _lvGuideBust();
+        return false;
+    }
     _lvGuideBust();   // still refetch soon for server truth
+    return true;
 }
 async function _lvFavToggle(chid, btn) {
     const id = String(chid).replace(/^cklive:/, '');
     const on = !btn.classList.contains('on');
     btn.classList.toggle('on', on);
     btn.textContent = on ? '★' : '☆';
-    await _lvFavSet(id, on);
+    if (await _lvFavSet(id, on) === false) {   // not saved: the star goes back
+        btn.classList.toggle('on', !on); btn.textContent = !on ? '★' : '☆';
+        if (btn.style.color || !on) btn.style.color = !on ? '#f5c542' : '';
+    }
 }
 // HOLD / RIGHT-CLICK A GAME = the other channels it is on (home, away, the league channel, backups) — the same list
 // the phone app shows (AJ Dec 30). A game card is never a favorite: favorites are made on the channel's own name.
@@ -1424,7 +1441,7 @@ function _lvRowMobile(grid, m, g, guideList, fmtT) {
         const on = !_lvIsFav(m.id);
         r.querySelector('.lvm-star')?.classList.toggle('off', !on);
         toast(on ? '★ Added to favorites' : 'Removed from favorites');
-        _lvFavSet(cid, on);
+        _lvFavSet(cid, on).then(ok => { if (ok === false) r.querySelector('.lvm-star')?.classList.toggle('off', on); });
     }, 550); };
     r.ontouchmove = r.ontouchend = r.ontouchcancel = () => clearTimeout(lpT);
     r.oncontextmenu = (ev) => ev.preventDefault();
@@ -1928,7 +1945,12 @@ function clearProgress(t) {
         st.removedTs = stamp(st.removedTs, 'pos:' + k); delete pos[k];
     }
     pushAccount();
-    j(`${SERVICE}/player/clear`, { method: 'POST', body: { k: S.subKey, u: S.useg, i: t.id } });
+    // the other resume record: the answer is checked and it is sent once more if it didn't land (the old spot came back on Play)
+    const clr = { url: `${SERVICE}/player/clear`, method: 'POST', body: { k: S.subKey, u: S.useg, i: t.id } };
+    (async () => {
+        const sent = async () => { const r = await ck.http(clr).catch(() => null); return !!(r && (r.ok === true || (r.status >= 200 && r.status < 300))); };
+        if (!await sent()) { await new Promise(z => setTimeout(z, 4000)); await sent(); }
+    })();
 }
 function removeContinue(t, el) { if (S.guest) return; clearProgress(t); el.remove(); }
 
@@ -3474,18 +3496,19 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     // Mark watched, then the streams strip filling in
     // Play buttons on: nothing but Play sat under the text with half the page empty (AJ Dec 31) -> the episode's picture
     // beside it, its name big, Play / Start from beginning / Mark watched in one row, the block a little lower
-    body.classList.toggle('ep-pb', noList);
-    body.innerHTML = `
-        ${noList && ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
+    body.classList.add('ep-pb'); body.classList.toggle('ep-list', !noList);   // same page with the stream list on (AJ Dec 31): the list sits under the header
+    body.innerHTML = `<div class="ep-head">
+        ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
             onerror="if (this.dataset.small && this.src !== this.dataset.small) { this.src = this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
+        <div class="ep-left">
         ${meta.logo ? `<img class="ep-logo" src="${meta.logo}">` : `<h2>${meta.name}</h2>`}
-        ${noList && ep.name ? `<div class="ep-name">${ep.name}</div>` : ''}
+        ${ep.name ? `<div class="ep-name">${ep.name}</div>` : ''}
         <div class="ep-facts">${[meta.year, `S${ep.season} E${ep.episode}`,
-            (ep.released || '').slice(0, 10), noList ? '' : ep.name].filter(Boolean).join('  ·  ')}</div>
+            (ep.released || '').slice(0, 10)].filter(Boolean).join('  ·  ')}</div>
         ${resumePct > 0 ? `<div class="ep-resume">Resume from ${resumePct}%</div>` : ''}
         ${ep.overview || ep.description ? `<div class="d-desc" style="margin:.5rem 0">${ep.overview || ep.description || ''}</div>` : ''}
-        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary pbtn hidden" id="ep-play"></button><button class="ghost rbtn hidden" id="ep-restart">${RESTART_FACE}</button>${noList ? '<button class="ghost rbtn" id="ep-watched"></button>' : ''}</div>
-        ${noList ? '' : '<button class="ghost small" id="ep-watched"></button>'}
+        <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary pbtn hidden" id="ep-play"></button><button class="ghost rbtn hidden" id="ep-restart">${RESTART_FACE}</button><button class="ghost rbtn" id="ep-watched"></button></div>
+        </div></div>
         <div class="row-label${noList ? ' hidden' : ''}" id="ep-sl">Streams</div>
         <div class="muted" id="ep-note">Finding streams…</div>
         <div id="ep-streams" class="streams"></div>`;
@@ -4759,6 +4782,7 @@ async function pushAccount(again) {
     // say WHICH profile this is: the server only takes changes for that one, and went by whatever profile another
     // device used last, so marks, library and settings made here were dropped (Dec 29)
     const r = await acctJ(`${SERVICE}/tvapp/state`, { method: 'POST', body: { email: S.email, token: S.token, appVer: APPVER(), dev: ckDev(),
+        now: Date.now(),   // what this device's clock reads: the server puts times from a wrong clock right (Dec 31)
         state: S.pid ? { ...S.state, v: 2, activeProfile: S.pid } : S.state } }).catch(() => null);
     if (r && r.ok) _saveOk = Math.max(_saveOk, seq);
     else { clearTimeout(_saveT); _saveT = setTimeout(() => { if (stateUnsent()) pushAccount(true); }, 8000); }

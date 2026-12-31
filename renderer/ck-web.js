@@ -1458,7 +1458,8 @@
         };
         if (onFav && chid) {
             paintFav();
-            favB.onclick = () => { curFav = !curFav; paintFav(); onFav(curCh, curFav); };
+            favB.onclick = () => { const ch = curCh, want = !curFav; curFav = want; paintFav();
+                Promise.resolve(onFav(ch, want)).then(ok => { if (ok === false && curCh === ch && curFav === want) { curFav = !want; paintFav(); } }).catch(() => {}); };   // not saved: star back
         } else favB.parentElement.style.display = 'none';
         const pp = player.querySelector('.wp-pp');
         pp.onclick = () => { if (v.paused) { v.play(); pp.innerHTML = ckIc('pause'); } else { v.pause(); pp.innerHTML = ckIc('play'); } };
