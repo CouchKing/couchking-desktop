@@ -708,7 +708,13 @@
                             if (cachingClip) armNoticeProbe(0, true);
                             return;
                         }
-                        const txt =
+                        // 4K RULE (AJ Dec 30): a 4K copy that is still coming is waited for, and says so; when it
+                        // can't be had the screen says that too, then the 1080p copy plays
+                        const k4 = st.uhd ? '4K is still getting ready' + (pct > 0 ? ` · ${pct}%` : '') + spd
+                                 + (eta > 0 && eta <= 120 ? ` · ${eta}s` : eta > 120 ? ` · ${Math.round(eta / 60)} min` : '')
+                                 : st.uhdFail ? '4K isn’t working. Playing the 1080p copy.' : '';
+                        if (st.uhdFail && !state.told4k) { state.told4k = true; try { toast('4K isn’t working. Playing the 1080p copy.'); } catch {} }
+                        const txt = k4 && st.state !== 'finishing' && !(st.uhd && st.state === 'ready') ? k4 :
                             st.state === 'ready' ? '100% · starting…'
                           : st.state === 'finishing' ? '100% · finishing up…'
                           : st.state === 'rescuing' ? 'Trying a better copy…'

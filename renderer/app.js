@@ -298,8 +298,16 @@ async function livetvDetect() {
 }
 
 let lvGenre = 'Guide';
+// LOOK, DON'T PLAY (AJ Dec 30): a plan without Live TV sees the whole guide; anything that would play a channel (a tile, a
+// game, a preview, a Multiview tile) puts the plan card up instead. The server refuses those streams whatever the page does.
+let lvLocked = '';   // '' = Live TV is in the plan · 'live' = browsing only
+const lvQ = (sep) => lvLocked ? sep + 'browse=1' : '';
+const lvNoPlay = (why) => { planBanner(planOver() || /ended/i.test(why || '') ? 'over' : 'live'); return Object.assign([], { locked: true }); };
 const _lvTune = async (id) => {   // id = full meta id (cklive:espn) → [{url, ts}]
+    if (lvLocked) return lvNoPlay();
     const s = await j(S.liveCat.base + `/stream/tv/${encodeURIComponent(id)}.json`);
+    const no = (s?.streams || []).find(x => !x.url && x.externalUrl && /CouchKing Live/.test(x.name || ''));   // the server's "not in your plan" answer
+    if (no) return lvNoPlay(no.title);
     return (s?.streams || []).map(x => ({ url: x.url, ts: x.ckTs === 1 })).filter(x => x.url);
 };
 // Top BANNER (AJ Sep 18: "banner across all things when the device limit is reached") — red
@@ -342,7 +350,7 @@ async function _lvPlayCh(id, name, guideList, busyEl, adoptMedia) {
             // the fetch must never delay the tune — it lands in the list before the panel
             // is opened, or on the next open at worst
             const glRef = guideList;
-            j(`${SERVICE}/live/${S.subKey}/games.json`).then(gm => {
+            j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`).then(gm => {
                 const want2 = lvRegion || 'US';
                 const lg = (gm?.sports || []).flatMap(sp => (sp.live || [])
                     .filter(g => (sp.sport === 'Fútbol' ? want2 === 'UK' : (g.rg || 'US') === want2) && g.chid)
@@ -366,7 +374,7 @@ async function _lvPlayCh(id, name, guideList, busyEl, adoptMedia) {
             }
         }
         const streams = await _lvTune(id);
-        if (!streams.length) { toast('Channel is offline right now'); return; }
+        if (!streams.length) { if (!streams.locked) toast('Channel is offline right now'); return; }
         // the steady .ts feed sidesteps panel HLS sessions that reset mid-play (the
         // "skipped forward then froze" class) — livePlay prefers it via mpegts.js
         const tsUrl = streams.find(x => x.ts)?.url || '';
@@ -825,7 +833,7 @@ function _lvGuideFetch() {   // one server round-trip at a time; lands in memory
     const rg = lvRegion, key = _lvGuideLSKey();
     _lvGuideInflight = (async () => {
         try {
-            const d = await j(`${SERVICE}/live/${S.subKey}/guide.json?p=${encodeURIComponent(S.pid || "")}${rg ? "&r=" + rg : ""}`);
+            const d = await j(`${SERVICE}/live/${S.subKey}/guide.json?p=${encodeURIComponent(S.pid || "")}${rg ? "&r=" + rg : ""}${lvQ("&")}`);
             if (d?.channels?.length) {
                 if (rg === lvRegion) _lvGuideCache = { at: Date.now(), d, r: rg };
                 // a 600-channel guide can blow the localStorage quota — then just skip persisting
@@ -893,7 +901,7 @@ async function lvRenderGuide2(grid) {
             // 🔴 sports sections are a per-profile opt-out (TV guideSports parity, AJ Nov 15);
             // honored at mount — the guide remounts on every Guide open, the TV's next-open rule.
             // Sections ONLY: the Live Now strips on other chips + the creator row are untouched.
-            gamesUrl: PREF('guidesports', true) ? `${SERVICE}/live/${S.subKey}/games.json` : '',
+            gamesUrl: PREF('guidesports', true) ? `${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}` : '',
             scoreOf: g => gameScoreLine(g), favTeams: favTeamNames(),
             // Dec 26 (TV 2.0.389 parity): sections once each, Upcoming near the top, Local + 24/7
             // at the very end, a Jump To list with Search first, one Sports switch for all of it
@@ -902,9 +910,9 @@ async function lvRenderGuide2(grid) {
             // — same per-profile store as the apps, so the bell shows on every device and the
             // phone gets the notification ~10 min before (AJ Dec 26)
             reminders: lvReminders, onRemind: (c, p, redraw) => lvToggleReminder(c, p, redraw),
-            extraUrl: lvRegion ? '' : `${SERVICE}/live/${S.subKey}/guidex.json`,
+            extraUrl: lvRegion ? '' : `${SERVICE}/live/${S.subKey}/guidex.json${lvQ('?')}`,
             onSearch: () => { const i = document.getElementById('lv-msearch') || document.querySelector('#livetv-chips input[type=search]'); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); } },
-            epgDescUrl: id => `${SERVICE}/live/${S.subKey}/epgdesc.json?ch=${encodeURIComponent(id)}`,
+            epgDescUrl: id => `${SERVICE}/live/${S.subKey}/epgdesc.json?ch=${encodeURIComponent(id)}${lvQ('&')}`,
             accent: PREF('accent', '') || '#7B5BF5',
             onTune: (cid, name) => _lvPlayCh(cid, name, [], null),
             onFavorite: (cid, on) => _lvFavSet(cid, on),
@@ -1153,7 +1161,7 @@ function teamPicker() {
     }).catch(() => {});
 }
 async function lvRenderBanner(el) {
-    const d = await j(`${SERVICE}/live/${S.subKey}/games.json`);
+    const d = await j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`);
     const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     // 🔴 creator-live banner pinned at the TOP of the Live TV view (only when AJ streams)
     const addCreator = () => { const cb = document.createElement('div'); el.insertBefore(cb, el.firstChild); creatorBanner(cb); };
@@ -1200,7 +1208,7 @@ async function lvRenderOnNow(grid, gd) {
     const body = document.createElement('div'); grid.appendChild(body);
     let h = '';
     if (sportsOn && !lvRegion) {
-        const d = await j(`${SERVICE}/live/${S.subKey}/games.json`).catch(() => null);
+        const d = await j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`).catch(() => null);
         if (page !== 'livetv' || lvGenre !== 'On Now') return;
         const sports = d?.sports || []; lvFinalsToday = d?.finals || [];
         const live = sports.flatMap(sp => (sp.live || []).map(g => ({ ...g, _e: sp.emoji || '' })));
@@ -1229,7 +1237,7 @@ async function lvRenderOnNow(grid, gd) {
 }
 async function lvRenderUpcoming(grid) {
     grid.innerHTML = '<div class="lv-loading">Loading upcoming games…</div>';
-    const d = await j(`${SERVICE}/live/${S.subKey}/games.json`);
+    const d = await j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`);
     if (page !== 'livetv' || lvGenre !== '📅 Upcoming') return;   // user moved on mid-fetch
     const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     const sports = (d?.sports || []);
@@ -1384,7 +1392,14 @@ async function livetvPage() {
     if (!_lvLockChk.d || Date.now() - _lvLockChk.at > 300e3)
         _lvLockChk = { at: Date.now(), d: await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}.json`) };
     const lockChk = _lvLockChk.d;
-    if ((lockChk?.metas || []).length === 1 && lockChk.metas[0].id === 'cklive:upgrade') {
+    lvLocked = '';
+    if ((lockChk?.metas || []).length === 1 && lockChk.metas[0].id === 'cklive:upgrade' && !planOver()) {
+        // no Live TV in the plan: can they look around? (asked once per 5 min, with the lock check)
+        if (_lvLockChk.browse === undefined) { const br = await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}/browse=1.json`).catch(() => null);
+            _lvLockChk.browse = !!(br?.metas || []).length && br.metas[0].id !== 'cklive:upgrade'; }
+        if (_lvLockChk.browse) lvLocked = 'live';
+    }
+    if ((lockChk?.metas || []).length === 1 && lockChk.metas[0].id === 'cklive:upgrade' && !lvLocked) {
         if (sel) sel.style.display = 'none';
         const bn = $('livetv-banner'); if (bn) bn.innerHTML = '';
         document.getElementById('lv-msearch')?.remove();
@@ -1481,7 +1496,7 @@ async function livetvPage() {
     sin.oninput = () => { clearTimeout(sin._t); sin._t = setTimeout(async () => {
         const qq = sin.value.trim();
         if (!qq) return livetvPage();
-        const d2 = await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}/search=${encodeURIComponent(qq)}.json`);
+        const d2 = await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}/search=${encodeURIComponent(qq)}${lvQ('&')}.json`);
         if (qq !== sin.value.trim()) return;   // stale response, user kept typing
         const metas = lvUsaFirst(d2?.metas || [], qq);
         grid.innerHTML = metas.length ? '' : '<div class="lv-loading">No channels or shows match.</div>';
@@ -1566,7 +1581,7 @@ async function livetvPage() {
     const loadPage = async () => {
         grid.querySelector('.epg-more')?.remove();
         // Stremio extras ride IN the path segment ("genre=X&skip=100.json"), not the query string
-        const path = `/catalog/tv/${S.liveCat.cat.id}/genre=${encodeURIComponent(lvGenre.replace('24/7','24-7'))}${skip ? '&skip=' + skip : ''}.json`;
+        const path = `/catalog/tv/${S.liveCat.cat.id}/genre=${encodeURIComponent(lvGenre.replace('24/7','24-7'))}${skip ? '&skip=' + skip : ''}${lvQ('&')}.json`;
         const d = await j(S.liveCat.base + path);
         if (my !== _lvCatalogGen) return;   // user switched chips mid-load
         const metas = d?.metas || [];
