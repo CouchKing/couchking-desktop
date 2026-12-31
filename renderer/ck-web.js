@@ -1361,6 +1361,7 @@
                                 try { await hopTo(cid, nm, lg, nwTxt, () => {}); } catch {}
                             },
                             onFavorite: (cid, on) => { try { _lvFavSet(String(cid).replace(/^cklive:/, ''), on); } catch {} },
+                            feedsUrl: (typeof SERVICE === 'string' && typeof S === 'object' && S.subKey) ? `${SERVICE}/live/${S.subKey}/games.json` : '',
                         });
                     } catch (e) {
                         console.warn('[guide2 mini] fell back to rows:', e);

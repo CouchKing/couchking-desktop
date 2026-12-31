@@ -237,6 +237,10 @@ async _load() {
         }).catch(() => {});
     }
     // 🔴 live-sports sections merged on top when the fetch lands; submit keeps the cursor put
+    // feeds only (the mini guide has no live-games sections but still needs "also on")
+    if (o.feedsUrl && !o.gamesUrl && !this.feedGames) {
+        fetch(o.feedsUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => { if (g && Array.isArray(g.sports)) this.feedGames = g; }).catch(() => {});
+    }
     if (o.gamesUrl && !this.games) {
         fetch(o.gamesUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => {
             if (!this.alive || !g || !Array.isArray(g.sports)) return;
@@ -449,6 +453,9 @@ favOf(c) { return c.fav !== this.favFlips.has(c.id); },
 
 // 🔔 hold / right-click a programme that hasn't started = reminder (host decides); anything
 // else keeps the ★ toggle. opts.reminders is the host's Set of 'cklive:<id>:<startMs>'.
+// ★ ONLY ON THE CHANNEL (AJ Dec 30: "so i dont accidentally add a channel to favorites when i hold down on a game
+// trying to see the other channels games are on"). Hold / right-click on the channel's own cell = ★. On what is
+// playing = the other channels carrying that game (home, away, backups) when there are any; never a favorite.
 _holdOn(hit, c) {
     const up = c.section === 'Upcoming';
     const p = up ? c.progs[c.progs.length - 1] : (hit.inCh ? null : c.progs[hit.entry]);
@@ -456,7 +463,60 @@ _holdOn(hit, c) {
         try { this.opts.onRemind(c, p, () => this.invalidate()); } catch {}
         return;
     }
-    this._toggleFav(c);
+    if (hit.inCh && !up) { this._toggleFav(c); return; }
+    const fd = this._feedsFor(c.id);
+    if (fd) this._feedMenu(hit, fd);
+    else this._tip(hit, 'Hold the channel name to add it to Favorites');
+},
+
+// the game on this channel right now (or about to start), with every channel carrying it
+_feedsFor(cid) {
+    const gm = this.games || this.feedGames;
+    for (const sp of ((gm && gm.sports) || [])) for (const g of [...(sp.live || []), ...(sp.soon || [])]) {
+        const fs = (g.feeds || []).filter(f => f && f.chid);
+        if (fs.length < 2) continue;
+        if (fs.some(f => String(f.chid).replace(/^cklive:/, '') === String(cid))) return { t: g.t || '', feeds: fs };
+    }
+    return null;
+},
+
+_popClose() { if (this._pop) { try { this._pop.remove(); } catch {} this._pop = null; } if (this._popOff) { document.removeEventListener('pointerdown', this._popOff, true); this._popOff = null; } },
+
+_popAt(hit, el) {
+    this._popClose();
+    el.style.cssText += ';position:absolute;z-index:50;max-width:min(320px,86%);background:#1B1830;border:1px solid var(--ckg2-accent,#7B5BF5);' +
+        'border-radius:14px;padding:8px;color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.6);font:600 14px/1.3 inherit';
+    if (getComputedStyle(this.root).position === 'static') this.root.style.position = 'relative';
+    this.root.appendChild(el);
+    const b = this.cv.getBoundingClientRect(), rb = this.root.getBoundingClientRect();
+    const x = Math.max(8, Math.min(hit.x + (b.left - rb.left), rb.width - el.offsetWidth - 8));
+    const y = Math.max(8, Math.min(hit.y + (b.top - rb.top), rb.height - el.offsetHeight - 8));
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    this._pop = el;
+    this._popOff = (e) => { if (!el.contains(e.target)) this._popClose(); };
+    setTimeout(() => { if (this._pop === el) document.addEventListener('pointerdown', this._popOff, true); }, 0);
+},
+
+_feedMenu(hit, fd) {
+    const m = document.createElement('div');
+    const h = document.createElement('div'); h.textContent = fd.t ? fd.t + ' is also on' : 'Also on';
+    h.style.cssText = 'font-size:12px;opacity:.7;padding:4px 8px 6px';
+    m.appendChild(h);
+    for (const f of fd.feeds) {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = f.label || f.name || f.chid;
+        b.style.cssText = 'display:block;width:100%;text-align:left;background:transparent;border:0;color:#fff;font:inherit;padding:9px 10px;border-radius:9px;cursor:pointer';
+        b.onmouseenter = () => { b.style.background = 'rgba(255,255,255,.1)'; }; b.onmouseleave = () => { b.style.background = 'transparent'; };
+        b.onclick = () => { this._popClose();
+            try { this.opts.onTune && this.opts.onTune(String(f.chid).startsWith('cklive:') ? f.chid : 'cklive:' + f.chid, f.name || f.label || '', '', fd.t || ''); } catch {} };
+        m.appendChild(b);
+    }
+    this._popAt(hit, m);
+},
+
+_tip(hit, text) {
+    const t = document.createElement('div'); t.textContent = text; t.style.cssText = 'padding:4px 8px;font-size:13px;font-weight:500';
+    this._popAt(hit, t);
+    setTimeout(() => { if (this._pop === t) this._popClose(); }, 2600);
 },
 
 _toggleFav(c) {
@@ -965,6 +1025,7 @@ _cell(ctx, x0, x1, y0, title, startMs, live, past, focused, hovered, showTime, r
 },
 
 unmount() {
+    this._popClose();
     if (!this.alive) return;
     this.alive = false;
     clearInterval(this._tick); clearTimeout(this._retry); clearTimeout(this._descTimer);
