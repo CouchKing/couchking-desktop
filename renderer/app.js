@@ -3656,6 +3656,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
 }
 function playEpisodeStream(s, meta, ep, sid, label, fromZero = false) {
     ckEpTouched = false;   // fresh episode, fresh still-watching slate
+    window.ckPlayQual = String(s?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');
     // Continue Watching means you PLAYED it — not that you looked at the page
     if (!S.guest) {
         pushContinueLocal({ id: meta.id, type: 'series', name: meta.name, poster: meta.poster || '' });
@@ -3771,7 +3772,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     }
     if (planOf(streams)) { noPlay(); holder.replaceChildren(planCard(planOf(streams))); return; }
     if (!streams.length) { noPlay('Not ready yet'); holder.innerHTML = '<div class="muted">We’re still finding a copy of this one, so there’s nothing to play yet. Check back in a few minutes.</div>'; return; }
-    const start = (st, zero) => {
+    const start = (st, zero) => { window.ckPlayQual = String(st?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');
         if (!S.guest && cur?.meta) {
             pushContinueLocal({ id: sid.split(':')[0], type, name: cur.meta.name, poster: cur.meta.poster || '' });
             pushAccount();

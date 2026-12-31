@@ -132,7 +132,7 @@
                 <canvas class="wp-hold hidden"></canvas>
                 <div class="wp-cue"></div>
                 <div class="wp-stage"><div class="wps-art"></div><div class="wps-shade"></div><div class="wps-mid">
-                  <div class="wps-id"></div><div class="wps-head"></div><span class="ck-ring"></span>
+                  <div class="wps-id"></div><div class="wps-head"></div><div class="wps-q"></div><span class="ck-ring"></span>
                   <div class="wps-bar"><div></div></div><div class="wp-phstat"></div><div class="wps-own">It'll start on its own.</div></div></div>
                 <div class="wp-spin"><span class="ck-ring"></span></div>
                 <div class="wp-ui">
@@ -179,6 +179,8 @@
             const tm = /^(.*?)\s+S(\d+) ?E(\d+)(?:\s+[—·•-]\s+(.*))?$/.exec(title || '');
             player.querySelector('.wp-title').textContent = tm ? tm[1] : (title || '');
             player.querySelector('.wp-sub').textContent = tm ? `S${+tm[2]} E${+tm[3]}` + (tm[4] ? ` • ${tm[4]}` : '') : '';
+            { const qe = player.querySelector('.wps-q'), q = String(window.ckPlayQual || ''); window.ckPlayQual = '';
+              if (qe && q) { qe.textContent = q; if (/cam|ts\b|telesync|screener|scr\b/i.test(q)) qe.classList.add('cam'); } else if (qe) qe.remove(); }
             const v = player.querySelector('video');
             // LOADING / GETTING-READY SCREEN + BUFFER CIRCLE (Dec 28, same as the TV app): the page used to
             // sit black until the first picture. Gone the moment anything plays; the getting-ready version
