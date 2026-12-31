@@ -2724,7 +2724,7 @@ function kidsSettings() {
     pick('Color', ACCENTS, PREF('accent', '') || '#7B5BF5', hex => { SETPREF('accent', hex); SETPREF('accentname', ACCENTS.find(a => a[1] === hex)[0]); applyAccent(); });
     card.appendChild(toggleRow('Autoplay next episode', () => PREF('autonext', true), () => SETPREF('autonext', !PREF('autonext', true))));
     pick('Ask "Are you still watching?"', stillOpts(), stillEps(), n => SETPREF('stilleps', n));
-    card.appendChild(toggleRow('Play buttons', () => !listOn(), listFlip));
+    card.appendChild(toggleRow('Play Buttons Instead of Streams List', () => !listOn(), listFlip));
     pick('Continue Watching opens', CW_OPENS, !!PREF('cwtitle', false), v => SETPREF('cwtitle', v));
     card.appendChild(toggleRow('Subtitles', () => PREF('sublang', 'off') !== 'off', () => SETPREF('sublang', PREF('sublang', 'off') === 'off' ? 'en' : 'off')));
     pick('Subtitle size', [['Small', 0.8], ['Normal', 1], ['Large', 1.3], ['Huge', 1.6]], PREF('subscale', 1), v => SETPREF('subscale', v));
@@ -5102,7 +5102,7 @@ function playerSettings() {
         body.appendChild(settingRow('Autoplay next episode', PREF('autonext', true) ? 'On' : 'Off', () => {
             SETPREF('autonext', !PREF('autonext', true)); rebuild();
         }));
-        body.appendChild(toggleRow('Play buttons', () => !listOn(), listFlip));
+        body.appendChild(toggleRow('Play Buttons Instead of Streams List', () => !listOn(), listFlip));
         const cwRow = settingRow('Continue Watching opens', '');
         const cwSel = document.createElement('select'); cwSel.className = 'srow-select'; cwSel.setAttribute('aria-label', 'Continue Watching opens');
         CW_OPENS.forEach(([t, v], i) => cwSel.add(new Option(t, i, false, v === !!PREF('cwtitle', false))));
