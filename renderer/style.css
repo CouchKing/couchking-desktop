@@ -1121,3 +1121,4 @@ button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s e
   #episode-body.ep-pb:not(.ep-list) #ep-sl { margin:.1rem 0 0; }
   #episode-body.ep-pb:not(.ep-list) .d-btns { margin:.7rem 0 .4rem !important; }
 }
+button.pbtn.off { filter:grayscale(1); opacity:.6; pointer-events:none; box-shadow:none; animation:none; }

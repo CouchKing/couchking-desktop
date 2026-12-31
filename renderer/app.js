@@ -3545,7 +3545,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     const paintWt = () => {
         const [p, d] = String((pstate().positions || {})[sid] || '').split('|').map(Number);
         const rp = p > 60000 && d > 0 && p / d < 0.92;
-        if ($('ep-play')) { playFace($('ep-play'), !!rp, rp ? `from ${fmt(p / 1000)}` : ''); $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
+        if ($('ep-play') && !$('ep-play').classList.contains('off')) { playFace($('ep-play'), !!rp, rp ? `from ${fmt(p / 1000)}` : ''); $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
         $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? 'Watched' : 'Mark watched';
         if ($('ep-still-img')) $('ep-still-img').classList.toggle('blur', PREF('blur', false) && !(pstate().watchedIds || []).includes(sid));
     };
@@ -3559,7 +3559,10 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     const token = ++epPollToken;
     // Play buttons on: Play / Resume is there at once; a press before the streams are in plays as soon as they are (AJ Dec 30)
     let epWant = null;
-    const epNoPlay = () => { for (const id of ['ep-play', 'ep-restart']) { $(id)?.classList.add('hidden'); $(id)?.classList.remove('wait'); } };
+    const epNoPlay = (why) => { const b = $('ep-play'), shown = b && !b.classList.contains('hidden');   // already showing: goes grey and says why, no vanish-then-banner (AJ Dec 31)
+        $('ep-restart')?.classList.add('hidden'); $('ep-restart')?.classList.remove('wait');
+        if (b && shown && why) { b.classList.remove('wait'); b.classList.add('off'); b.onclick = null; b.innerHTML = `<span class="pb-x"><span>${why}</span></span>`; }
+        else if (b) { b.classList.add('hidden'); b.classList.remove('wait'); } };
     if (noList && !autoplay && knownOut(ep.released) && earlyPlayOk()) {
         $('ep-play').classList.remove('hidden'); paintWt(); $('ep-note').classList.add('hidden');
         $('ep-play').onclick = () => { epWant = false; $('ep-play').classList.add('wait'); const sub = $('ep-play').querySelector('.pb-s'); if (sub) sub.textContent = 'Loading…'; else $('ep-play').querySelector('.pb-x')?.insertAdjacentHTML('beforeend', '<span class="pb-s">Loading…</span>'); };
@@ -3579,7 +3582,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
         tries++;
     }
     if (token !== epPollToken) return;
-    if (!(noList && streams.some(s => !s.ckNotice))) { epNoPlay(); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
+    if (!(noList && streams.some(s => !s.ckNotice))) { epNoPlay(streams[0]?.ckBlocked || planOf(streams) ? '' : (ep.released && new Date(ep.released) > new Date()) || streams.some(x => x.ckNotice) ? 'Not out yet' : 'Getting this ready'); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
     if (streams[0]?.ckBlocked) {   // device limit: banner, no stream rows (AJ Oct 16)
         $('ep-note').textContent = 'Too many devices are watching on this account.';
         planBanner('many');
@@ -3710,7 +3713,10 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     // and plays the first one as soon as it is ("just take longer to load if you have to", AJ Dec 30)
     let want = null;
     const mvBtns = !sid.includes(':') && $('d-resume');
-    const noPlay = () => { if (!mvBtns || !$('d-resume')) return; dPlayPaint = null; for (const id of ['d-resume', 'd-restart']) { $(id).classList.add('hidden'); $(id).classList.remove('wait'); } };
+    const noPlay = (why) => { if (!mvBtns || !$('d-resume')) return; dPlayPaint = null; const b = $('d-resume'), shown = !b.classList.contains('hidden');
+        $('d-restart').classList.add('hidden'); $('d-restart').classList.remove('wait');
+        if (shown && why) { b.classList.remove('wait'); b.classList.add('off'); b.onclick = null; b.innerHTML = `<span class="pb-x"><span>${why}</span></span>`; }
+        else { b.classList.add('hidden'); b.classList.remove('wait'); } };
     const mvMeta = cur?.imdb === sid ? cur.meta : null, mvOut = mvMeta?.released ? knownOut(mvMeta.released) : !(+String(mvMeta?.year || '').slice(0, 4) > new Date().getFullYear());
     if (mvBtns && o.buttons && !autoFirst && mvOut && earlyPlayOk()) {
         const at = resumeSpot(sid, 'movie');
@@ -3733,7 +3739,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
         return;
     }
     if (planOf(streams)) { noPlay(); holder.replaceChildren(planCard(planOf(streams))); return; }
-    if (!streams.length) { noPlay(); holder.innerHTML = '<div class="muted">Getting this ready — try again in a minute.</div>'; return; }
+    if (!streams.length) { noPlay('Getting this ready'); holder.innerHTML = '<div class="muted">Getting this ready — try again in a minute.</div>'; return; }
     const start = (st, zero) => {
         if (!S.guest && cur?.meta) {
             pushContinueLocal({ id: sid.split(':')[0], type, name: cur.meta.name, poster: cur.meta.poster || '' });
@@ -3743,7 +3749,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     };
     const _auto0 = streams.find(s => !s.ckNotice);
     const movie = !sid.includes(':') && $('d-resume');
-    if (movie && !(o.buttons && _auto0)) noPlay();
+    if (movie && !(o.buttons && _auto0)) noPlay(o.buttons && streams.some(x => x.ckNotice) ? 'Not out yet' : '');
     if (movie && o.buttons && _auto0) {   // Play buttons: no list, the first stream plays. Nothing to play = the rows below say why (not out yet…)
         holder.innerHTML = '';
         dPlayPaint = () => { if (!$('d-resume')) return; const at = resumeSpot(sid, 'movie');
