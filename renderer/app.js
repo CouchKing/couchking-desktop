@@ -20,6 +20,9 @@ const hasService = () => !S.guest && S.addons.length > 0;
 // PLAN MESSAGES (AJ Dec 30): only for people who had a plan. It ran out, or it doesn't include this = say so and where
 // to subscribe, with the email it has to be. Never had one, or access was taken away = the plain app, none of this.
 const planOver = () => !S.guest && !!S.access?.expires && S.access.daysLeft < 0;
+// Play shows before the streams are in ONLY when the thing is known to be out and the plan can play it (AJ Dec 31)
+const knownOut = (r) => !!r && !/^2099/.test(r) && new Date(r) <= new Date();
+const earlyPlayOk = () => { try { return !planOver(); } catch { return true; } };
 const JOIN = 'couchking.app/join';
 const PLAN = {   // title, what to do, before the link, button
     over: ['Your subscription ended', 'Subscribe to keep watching.', 'Subscribe at', 'Subscribe'],
@@ -3557,7 +3560,7 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     // Play buttons on: Play / Resume is there at once; a press before the streams are in plays as soon as they are (AJ Dec 30)
     let epWant = null;
     const epNoPlay = () => { for (const id of ['ep-play', 'ep-restart']) { $(id)?.classList.add('hidden'); $(id)?.classList.remove('wait'); } };
-    if (noList && !autoplay && (!ep.released || new Date(ep.released) <= new Date())) {
+    if (noList && !autoplay && knownOut(ep.released) && earlyPlayOk()) {
         $('ep-play').classList.remove('hidden'); paintWt(); $('ep-note').classList.add('hidden');
         $('ep-play').onclick = () => { epWant = false; $('ep-play').classList.add('wait'); const sub = $('ep-play').querySelector('.pb-s'); if (sub) sub.textContent = 'Loading…'; else $('ep-play').querySelector('.pb-x')?.insertAdjacentHTML('beforeend', '<span class="pb-s">Loading…</span>'); };
         $('ep-restart').onclick = () => { epWant = true; $('ep-restart').classList.add('wait'); };
@@ -3708,7 +3711,8 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     let want = null;
     const mvBtns = !sid.includes(':') && $('d-resume');
     const noPlay = () => { if (!mvBtns || !$('d-resume')) return; dPlayPaint = null; for (const id of ['d-resume', 'd-restart']) { $(id).classList.add('hidden'); $(id).classList.remove('wait'); } };
-    if (mvBtns && o.buttons && !autoFirst) {
+    const mvMeta = cur?.imdb === sid ? cur.meta : null, mvOut = mvMeta?.released ? knownOut(mvMeta.released) : !(+String(mvMeta?.year || '').slice(0, 4) > new Date().getFullYear());
+    if (mvBtns && o.buttons && !autoFirst && mvOut && earlyPlayOk()) {
         const at = resumeSpot(sid, 'movie');
         playFace($('d-resume'), !!at?.pos, at?.pos ? `from ${fmt(at.pos / 1000)}` : '');
         $('d-resume').classList.remove('hidden', 'wait'); $('d-restart').classList.remove('wait'); $('d-restart').classList.toggle('hidden', !at?.pos);
