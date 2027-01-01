@@ -72,6 +72,8 @@ const CK_CAT = (() => {
         { label: "Apple TV+", type: "series", tmdb: prov("tv", "350") },
         { label: "Paramount+", type: "series", tmdb: prov("tv", "2303|2616|531") },
         { label: "Peacock", type: "series", tmdb: prov("tv", "386") },
+        { label: "Acorn TV", type: "series", tmdb: prov("tv", "87") },
+        { label: "BritBox", type: "series", tmdb: prov("tv", "151") },
         { label: "Action", type: "movie", cine: "top", genre: "Action" },
         { label: "Comedy", type: "movie", cine: "top", genre: "Comedy" },
         { label: "Horror", type: "movie", cine: "top", genre: "Horror" },
@@ -107,6 +109,8 @@ const CK_CAT = (() => {
         { label: "Disney+", tmdb: prov("movie", "337") },
         { label: "Paramount+", tmdb: prov("movie", "2303|2616|531") },
         { label: "Peacock", tmdb: prov("movie", "386") },
+        { label: "Acorn TV", tmdb: prov("movie", "87") },
+        { label: "BritBox", tmdb: prov("movie", "151") },
     ];
     const TV_CATS = [
         { label: "Popular", cine: "top" },
@@ -126,6 +130,8 @@ const CK_CAT = (() => {
         { label: "Disney+", tmdb: prov("tv", "337") },
         { label: "Paramount+", tmdb: prov("tv", "2303|2616|531") },
         { label: "Peacock", tmdb: prov("tv", "386") },
+        { label: "Acorn TV", tmdb: prov("tv", "87") },
+        { label: "BritBox", tmdb: prov("tv", "151") },
     ];
     // Discover's catalog list when the type panel is ANIME (AJ Oct 11, iPhone-style panels) —
     // every entry is true anime: Animation genre AND Japanese origin
@@ -138,7 +144,7 @@ const CK_CAT = (() => {
     ];
     // shelf-picker groupings — same buckets as the Firestick's Home-shelves page
     const SHELF_GROUPS = {
-        providers: ["Netflix", "Hulu", "Disney+", "Max", "Prime Video", "Apple TV+", "Paramount+", "Peacock"],
+        providers: ["Netflix", "Hulu", "Disney+", "Max", "Prime Video", "Apple TV+", "Paramount+", "Peacock", "Acorn TV", "BritBox"],
         channels: ["Hallmark", "Hallmark New", "Hallmark Series", "Hallmark Christmas Movies",
             "Anime", "Anime Movies",
             "Marvel: Release Order", "Marvel: Chronological", "Marvel Movies", "Marvel Series", "X-Men Movies"],

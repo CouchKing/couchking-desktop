@@ -29,6 +29,7 @@
         textsize: 'M2,10 h7 v2.3 h-2.3 V20 H4.3 v-7.7 H2 Z M11,4 h11 v2.8 h-4.1 V20 h-2.8 V6.8 H11 Z',
         scale: 'M15,3l2.3,2.3 -2.89,2.87 1.42,1.42L18.7,6.7 21,9V3h-6zM3,9l2.3,-2.3 2.87,2.89 1.42,-1.42L6.7,5.3 9,3H3v6zM9,21l-2.3,-2.3 2.89,-2.87 -1.42,-1.42L5.3,17.3 3,15v6h6zM21,15l-2.3,2.3 -2.87,-2.89 -1.42,1.42 2.89,2.87L15,21h6v-6z',
         speed: 'M20.38,8.57l-1.23,1.85a8,8 0,0 1,-0.22 7.58H5.07A8,8 0,0 1,15.58 6.85l1.85,-1.23A10,10 0,0 0,3.35 19a2,2 0,0 0,1.72 1h13.85a2,2 0,0 0,1.74 -1,10 10,0 0,0 -0.27,-10.44zM10.59,15.41a2,2 0,0 0,2.83 0l5.66,-8.49 -8.49,5.66a2,2 0,0 0,0 2.83z',
+        eps: 'M3,5h14v2H3zM3,9h14v2H3zM3,13h9v2H3zM15,12v7l6,-3.5z',
         info: 'M11,7h2v2h-2zM11,11h2v6h-2zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z',
         fav: 'M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z',
         flag: 'M12.36,6l0.4,2H18v6h-3.36l-0.4,-2H7V6h5.36M14,4H5v17h2v-7h5.6l0.4,2h7V6h-5.6L14,4z',
@@ -113,7 +114,7 @@
                        recapFromMs = -1, recapToMs = -1, creditsAtMs = 0, refetchMarkers = null,
                        afterCredits = [],
                        localFile = '', inlineSubs = [],
-                       nextLabel = '', nextImg = '', nextArt = '', hasNext = false, autonext = true }, hooks = null) {
+                       episodes = null, nextLabel = '', nextImg = '', nextArt = '', hasNext = false, autonext = true, anime = null }, hooks = null) {
             closePlayer(false);
             engine = 'web';
             const SVC = await service();
@@ -153,6 +154,7 @@
                     <div class="wp-times"><span class="wp-cur">0:00</span><span class="wp-dur">–:––</span></div>
                     <div class="wp-controls">
                       ${hasNext ? `<div class="wp-cell"><span>Next</span><button class="wp-btn wp-nextbtn">${ckIc('next')}</button></div>` : ''}
+                      ${episodes && episodes.length > 1 ? `<div class="wp-cell"><span>Episodes</span><button class="wp-btn wp-epsbtn">${ckIc('eps')}</button></div>` : ''}
                       <div class="wp-cell"><span>Subtitles</span><button class="wp-btn wp-subs">${ckIc('subs')}</button></div>
                       <div class="wp-cell"><span>Sub Size</span><button class="wp-btn wp-subsize">${ckIc('textsize')}</button></div>
                       <div class="wp-cell"><span>Size</span><button class="wp-btn wp-scale">${ckIc('scale')}</button></div>
@@ -166,6 +168,7 @@
                   </div>
                   <div class="wp-menu hidden"></div>
                   <div class="wp-subpanel hidden"></div>
+                  <div class="wp-eps hidden"></div>
                   <div class="wp-infobox hidden"></div>
                   <div class="wp-hint hidden">Trouble playing? Some formats need the free desktop app —
                     <a href="https://couchking.app/downloads" target="_blank">couchking.app/downloads</a></div>
@@ -179,8 +182,8 @@
             const tm = /^(.*?)\s+S(\d+) ?E(\d+)(?:\s+[—·•-]\s+(.*))?$/.exec(title || '');
             player.querySelector('.wp-title').textContent = tm ? tm[1] : (title || '');
             player.querySelector('.wp-sub').textContent = tm ? `S${+tm[2]} E${+tm[3]}` + (tm[4] ? ` • ${tm[4]}` : '') : '';
-            { const qe = player.querySelector('.wps-q'), q = String(window.ckPlayQual || ''); window.ckPlayQual = '';
-              if (qe && q) { qe.textContent = q; if (/cam|ts\b|telesync|screener|scr\b/i.test(q)) qe.classList.add('cam'); } else if (qe) qe.remove(); }
+            { const qe = player.querySelector('.wps-q'), q = String(window.ckPlayQual || ''); window.ckPlayQual = '';   // quality of the copy that is starting (AJ Dec 31)
+              if (q) { qe.textContent = q; if (/cam|ts\b|telesync|screener|scr\b/i.test(q)) qe.classList.add('cam'); } else qe.remove(); }
             const v = player.querySelector('video');
             // LOADING / GETTING-READY SCREEN + BUFFER CIRCLE (Dec 28, same as the TV app): the page used to
             // sit black until the first picture. Gone the moment anything plays; the getting-ready version
@@ -254,8 +257,12 @@
             // else keeps the fMP4 fast path. (iPadOS reports as Mac, so also catch touch-Mac.)
             const _isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
                 || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints || 0) > 1);
+            // anime (Dec 31): tell the server which audio track to send out of a dual-audio copy --
+            // "sub" = Japanese, "dub" = English; anything else sends nothing and the server keeps its
+            // own default (English when the file has it). A server that predates ?alang= ignores it.
+            const alangQ = anime === 'sub' ? '&alang=ja' : anime === 'dub' ? '&alang=en' : '';
             const src = (t) => localFile ? localFile
-                : `${SVC}/${_isIOS ? 'webhls' : 'webplay'}?u=${u}&t=${Math.floor(t)}`;
+                : `${SVC}/${_isIOS ? 'webhls' : 'webplay'}?u=${u}&t=${Math.floor(t)}${alangQ}`;
             // /webplay stream-copies video, so after a seek it really starts at the
             // KEYFRAME before the asked second — up to several seconds early. Everything
             // here (cues, timeline, reported resume) assumed start == asked second, which
@@ -290,11 +297,11 @@
             const SIZES = [[.8, 'Small'], [1.0, 'Normal'], [1.3, 'Large'], [1.6, 'Huge']];
             let sizeIx = Math.max(0, SIZES.findIndex(x => Math.abs(x[0] - subScale) < .01));
             const styleCue = () => {
-                cueEl.style.fontSize = (3.4 * SIZES[sizeIx][0]).toFixed(2) + 'vh';
+                cueEl.style.fontSize = `min(${(3.4 * SIZES[sizeIx][0]).toFixed(2)}vh, ${(4.6 * SIZES[sizeIx][0]).toFixed(2)}vw)`;   // a phone held upright: by its width, not its height
                 cueEl.style.background = subBg ? 'rgba(0,0,0,.75)' : 'transparent';
                 cueEl.style.textShadow = subOutline
                     ? '0 0 5px #000, 0 0 5px #000, 1px 1px 2px #000, -1px -1px 2px #000' : 'none';
-                cueEl.style.bottom = ({ 0: '9vh', 1: '16vh', 2: '24vh' })[subPos] || '9vh';
+                cueEl.style.setProperty('--cueb', ({ 0: '9vh', 1: '16vh', 2: '24vh' })[subPos] || '9vh');   // the stylesheet lifts it over the controls
             };
             styleCue();
             // entities show up literally in a hand-rendered cue (&amp;#39; etc) — decode;
@@ -377,6 +384,24 @@
             // viewer can watch the on-screen cues and find the one that lines up. It only
             // closes on the 💬 toggle, Back/close, or a controls tap.
             const subPanel = player.querySelector('.wp-subpanel');
+            // "English 7" says nothing: say what the track itself tells us (SDH, Forced, Commentary, the release it was cut for).
+            // Only the very same file is listed once; two that merely look alike both stay, numbered.
+            const subTags = (t) => [/\bforced\b/i.test(t) && 'Forced', /comment/i.test(t) && 'Commentary',
+                /\b(sdh|hi|cc)\b|hearing/i.test(t) && 'SDH'].filter(Boolean);
+            const subRelease = (s) => {
+                const t = `${s.subtitleFileName || ''} ${s.movieReleaseName || ''}`;
+                const src = s.releaseFormat || (/web-?dl|web-?rip|blu-?ray|b[dr]-?rip|hdtv|dvd-?rip/i.exec(t) || [''])[0];
+                return [src, String(s.releaseGroup || '').replace(/_track\d+.*$/i, '')].filter(Boolean).join(' ');
+            };
+            const nameSubs = () => {
+                const n = {};
+                for (const s of subList) {
+                    if (s.base == null) s.base = s.lang;
+                    const k = ++n[s.base] || (n[s.base] = 1);
+                    s.lang = k > 1 ? `${s.base} (${k})` : s.base;
+                }
+                if (!subPanel.classList.contains('hidden')) renderSubPanel();
+            };
             const renderSubPanel = () => {
                 subPanel.innerHTML = '';
                 const h = document.createElement('div');
@@ -397,6 +422,7 @@
             };
             // CouchKing panel: section title on top, current choice purple with a ✓
             const openMenu = (title, items) => {
+                subPanel.classList.add('hidden'); epsPanel.classList.add('hidden'); player.querySelector('.wp-infobox').classList.add('hidden');   // one panel at a time
                 menu.innerHTML = '';
                 const h = document.createElement('div');
                 h.className = 'wp-mtitle'; h.textContent = title;
@@ -412,6 +438,45 @@
                 menu.classList.remove('hidden');
                 if (onBtn) onBtn.scrollIntoView({ block: 'nearest' });
             };
+            // EPISODES (same as the TV and phone apps): a side list by season; the one playing is in view, OK plays another
+            const epsPanel = player.querySelector('.wp-eps'), epsBtn = player.querySelector('.wp-epsbtn');
+            if (epsBtn) {
+                const at = /:(\d+):(\d+)$/.exec(sid) || [], cs = +at[1], ce = +at[2];
+                const drawEps = (season) => {
+                    epsPanel.innerHTML = '';
+                    const top = document.createElement('div'); top.className = 'wpe-top';
+                    for (const n of [...new Set(episodes.map(x => x.s))]) {
+                        const b = document.createElement('button'); b.textContent = 'Season ' + n; b.className = n === season ? 'on' : '';
+                        b.onclick = () => drawEps(n); top.appendChild(b);
+                    }
+                    const list = document.createElement('div'); list.className = 'wpe-list';
+                    for (const x of episodes.filter(q => q.s === season)) {
+                        const here = x.s === cs && x.e === ce;
+                        const b = document.createElement('button'); b.className = 'wpe-row' + (here ? ' on' : ''); b.disabled = !x.out;
+                        const im = document.createElement('img'); im.alt = ''; im.loading = 'lazy'; im.onerror = () => { im.style.visibility = 'hidden'; };
+                        if (x.thumb) im.src = x.thumb; else im.style.visibility = 'hidden';
+                        if (x.blur && !x.done && !here) im.style.filter = 'blur(9px)';
+                        const t = document.createElement('div'), n1 = document.createElement('b'), n2 = document.createElement('span');
+                        n1.textContent = `S${x.s} E${x.e}` + (x.name ? ' • ' + x.name : '');
+                        n2.textContent = here ? 'Playing now' : x.out ? x.date : x.date ? 'Comes out ' + x.date : 'No date yet';
+                        t.append(n1, n2); const pic = document.createElement('div'); pic.className = 'wpe-pic'; pic.appendChild(im);
+                        if (x.done) { const eye = document.createElement('i'); eye.className = 'badge-done'; pic.appendChild(eye); }
+                        b.append(pic, t);
+                        b.onclick = () => { if (here) { epsPanel.classList.add('hidden'); return; } closePlayer(true, { pick: { s: x.s, e: x.e } }); };
+                        list.appendChild(b);
+                    }
+                    const head = document.createElement('div'); head.className = 'wpe-head';
+                    const x0 = document.createElement('button'); x0.textContent = '✕'; x0.title = 'Close'; x0.onclick = () => { epsPanel.classList.add('hidden'); wake(); };
+                    head.append(top, x0); epsPanel.append(head, list);
+                    requestAnimationFrame(() => { const on = list.querySelector('.on'); if (on) list.scrollTop = Math.max(0, on.offsetTop - list.clientHeight / 2 + on.offsetHeight / 2);
+                        const s2 = top.querySelector('.on'); if (s2) top.scrollLeft = s2.offsetLeft - 60; });
+                };
+                epsBtn.onclick = () => {
+                    if (!epsPanel.classList.contains('hidden')) { epsPanel.classList.add('hidden'); return; }
+                    menu.classList.add('hidden'); subPanel.classList.add('hidden'); player.querySelector('.wp-infobox').classList.add('hidden');
+                    epsPanel.classList.remove('hidden'); wake(); drawEps(cs || episodes[0].s);
+                };
+            }
             if (inlineSubs && inlineSubs.length) {
                 // offline: subtitle text was saved WITH the download — no network at all
                 subList = inlineSubs.map((x, i) => ({ vtt: x.vtt, lang: x.lang || 'English ' + (i + 1) }));
@@ -424,19 +489,25 @@
                 // RANKED list (release-matched, HI labeled), then feed extras. No other
                 // languages in the menu at all.
                 const engCount = () => subList.filter(x => x.url).length;
-                subList = (subs || []).filter(x => x && x.url)
-                    .map((x, i) => ({ url: x.url, lang: x.name || 'English ' + (i + 1) }));
+                const once = new Set();
+                subList = (subs || []).filter(x => x && x.url && !once.has(x.url) && once.add(x.url))
+                    .map((x) => ({ url: x.url, lang: String(x.name || 'English').replace(/^English \d+/, 'English').replace(/\(HI\)/, '(SDH)') }));
+                nameSubs();
                 if (subLang !== 'off' && subList[0]) selectSub(subList[0], true);
                 httpText(`https://opensubtitles-v3.strem.io/subtitles/${type}/${encodeURIComponent(sid)}.json`)
                     .then(t => JSON.parse(t || '{}')).then(d => {
+                        if (!state) return;
                         const haveUrl = new Set(subList.map(x => x.url));
+                        const full = (s) => { const g = subTags(s.subtitleFileName || ''), r = subRelease(s); return 'English' + (g.length ? ` (${g.join(', ')})` : '') + (r ? ' • ' + r : ''); };
+                        for (const x of subList) { const s = x.url && (d.subtitles || []).find(q => q.url === x.url); if (s) x.base = full(s); }
                         for (const s of (d.subtitles || [])) {
                             if (!s.url || haveUrl.has(s.url)) continue;
                             if (!/^en/i.test(s.lang || '')) continue;
                             if (engCount() >= 20) break;
-                            subList.push({ url: s.url, lang: 'English ' + (engCount() + 1) });
+                            subList.push({ url: s.url, lang: full(s) });
                             haveUrl.add(s.url);
                         }
+                        nameSubs();
                         if (subLang === 'off' || curSub) return;
                         const pref = subList.find(x => x.url);
                         if (pref) selectSub(pref, true);
@@ -445,7 +516,7 @@
             // TOGGLE the live side panel (not the auto-closing openMenu) so tracks can be
             // sampled one after another; empty subList still shows just "Subtitles off"
             player.querySelector('.wp-subs').onclick = () => {
-                if (subPanel.classList.contains('hidden')) { renderSubPanel(); subPanel.classList.remove('hidden'); }
+                if (subPanel.classList.contains('hidden')) { menu.classList.add('hidden'); epsPanel.classList.add('hidden'); player.querySelector('.wp-infobox').classList.add('hidden'); renderSubPanel(); subPanel.classList.remove('hidden'); }
                 else subPanel.classList.add('hidden');
             };
             // reset timers are CANCELLED on re-click — stacked timeouts made the label
@@ -482,6 +553,7 @@
                     `speed ${state.speed}×`,
                     `position ${fmt(cur())}`,
                 ].filter(Boolean).join('\n');
+                menu.classList.add('hidden'); subPanel.classList.add('hidden'); epsPanel.classList.add('hidden');
                 infoBox.classList.remove('hidden');
             };
             // 🛟 REPORT A PROBLEM (AJ Oct 17): type the problem, Send → the server's Problem
@@ -534,26 +606,25 @@
                     if (state && Array.isArray(d.subs) && !localFile) {
                         const isEng = x => /^en/i.test(x.lang || '') || /english/i.test(x.title || '');
                         const isSdh = x => !!x.hi || /sdh|hearing|\bcc\b/i.test(x.title || '');
-                        const isForced = x => !!x.forced || /forced/i.test(x.title || '');
+                        // anime (Dec 31): a "Signs & Songs" / karaoke track only holds on-screen text, same as Forced: never picked by itself
+                        const isForced = x => !!x.forced || /forced/i.test(x.title || '') || (!!anime && /\bsigns?\b|\bsongs?\b|karaoke/i.test(x.title || ''));
                         // fully-untagged in-mux text track (TrollHD-style WEB-DLs) = the release's
                         // own English subs cut for THIS file — count it (AJ Oct 12, Gilmore S1E7)
                         const isUntagged = x => !(x.lang && x.lang !== 'und') && !x.title;
-                        const emb = d.subs.filter(x => (isEng(x) || isUntagged(x)) && !isForced(x))
-                            .sort((a, b) => isSdh(b) - isSdh(a)) // SDH FIRST (AJ Oct 22): emb[0] is auto-selected below — the release's SDH track is the default now
-                            .map(x => ({ embed: x.i, lang: 'English — in video' + (isSdh(x) ? ' (SDH)' : '') }));
-                        const seen = {};
-                        for (const e of emb) {
-                            if (seen[e.lang]) e.lang += ' ' + (++seen[e.lang]);
-                            else seen[e.lang] = 1;
-                        }
+                        // what the title says beyond its language and the tags
+                        const more = x => { const t = String(x.title || '').replace(/english|\beng?\b|\bsdh\b|\bcc\b|\bhi\b|forced|commentary|full|subtitles?|\bsubs?\b|(for the )?(deaf and )?(hard of )?hearing( impaired)?|\b(srt|subrip|ass|utf-?8)\b/gi, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); return t.length > 1 ? ' • ' + t : ''; };
+                        const emb = d.subs.filter(x => isEng(x) || isUntagged(x))
+                            .sort((a, b) => isForced(a) - isForced(b) || /comment/i.test(a.title || '') - /comment/i.test(b.title || '') || isSdh(b) - isSdh(a)) // SDH FIRST (AJ Oct 22): emb[0] is auto-selected below — the release's SDH track is the default now
+                            .map(x => ({ embed: x.i, forced: isForced(x), lang: 'English — in video' + (t => t.length ? ` (${t.join(', ')})` : '')([...new Set([isForced(x) && 'Forced', ...subTags(x.title || ''), isSdh(x) && 'SDH'].filter(Boolean))]) + more(x) }));
                         if (emb.length) {
-                            subList.unshift(...emb);
-                            if (subLang !== 'off' && (subAuto || !curSub)) selectSub(emb[0], true);
+                            subList.unshift(...emb); nameSubs();
+                            const own = emb.find(x => !x.forced);   // Forced = only the foreign lines: to pick by hand, never by itself
+                            if (own && subLang !== 'off' && (subAuto || !curSub)) selectSub(own, true);
                         }
                     }
                 }).catch(() => {});
 
-            const cur = () => state ? state.offset + (v.currentTime || 0) : 0;
+            function cur() { return state ? state.offset + (v.currentTime || 0) : 0; }   // hoisted: the first subtitle asks for it before this line runs
             let dragging = false;   // scrubbing the seekbar — don't let the tick overwrite the drag
             const paint = () => {
                 if (!state || dragging) return;
@@ -578,10 +649,11 @@
                 clearTimeout(holdT);
                 holdT = setTimeout(holdHide, 20000);   // never stick past a genuinely dead reload
             } catch (e) {} };
-            const seekTo = (t) => {
+            const seekTo = (t, stay = false) => {
                 if (!state) return;
                 t = Math.max(0, state.dur ? Math.min(t, state.dur - 5) : t);
                 holdShow();
+                v.autoplay = !stay;
                 state.offset = t; v.src = src(t); syncStart(t);
                 // hide on the NEW source's first decodable frame. NOT rVFC-at-swap: a last
                 // composited frame of the OLD stream satisfies that instantly and the hold
@@ -594,9 +666,11 @@
                     loadEmbed(curSub, t);
                 }
                 v.playbackRate = state.speed;
-                v.play().catch(() => {});
-                paintCue();
+                if (!stay) v.play().catch(() => {}); else v.load();
+                paint(); paintCue();
             };
+            // a skip somebody pressed: while paused it stays paused at the new spot
+            const skipTo = (t) => seekTo(t, v.paused && !v.ended);
 
             // ---- Skip intro + UP NEXT card + clock ("Ends h:mm"), 1-second ticker ----
             const skipBtn = player.querySelector('.wp-skip');
@@ -627,10 +701,11 @@
                 else state.introHandled = true;
                 skipRow.classList.add('hidden');
             };
-            const fireNext = () => {
-                if (!state || !state.dur) { closePlayer(true, { next: true }); return; }
+            const fireNext = (auto) => {
+                const hand = auto !== true;
+                if (!state || !state.dur) { closePlayer(true, { next: true, hand }); return; }
                 const remMs = Math.max(0, Math.round((state.dur - cur()) * 1000));
-                closePlayer(true, { next: true, credits: remMs });
+                closePlayer(true, { next: true, credits: remMs, hand });
             };
             if (hasNext) {
                 player.querySelector('.wp-nextbtn').onclick = fireNext;
@@ -772,9 +847,9 @@
             // Media Session API — Chrome/Edge render seek + next-track handlers as PiP buttons.
             if ('mediaSession' in navigator) {
                 try {
-                    navigator.mediaSession.metadata = new MediaMetadata({ title: title || 'CouchKing', artist: nextLabel ? '' : '' });
-                    navigator.mediaSession.setActionHandler('seekbackward', () => seekTo(cur() - state.step));
-                    navigator.mediaSession.setActionHandler('seekforward', () => seekTo(cur() + state.step));
+                    navigator.mediaSession.metadata = new MediaMetadata({ title: title || 'CouchKing TV', artist: nextLabel ? '' : '' });
+                    navigator.mediaSession.setActionHandler('seekbackward', () => skipTo(cur() - state.step));
+                    navigator.mediaSession.setActionHandler('seekforward', () => skipTo(cur() + state.step));
                     navigator.mediaSession.setActionHandler('nexttrack', hasNext ? fireNext : null);
                 } catch (e) {}
             }
@@ -898,7 +973,7 @@
                 // rules); flag it so a finished episode advances even at odd durations
                 // autoplay OFF: surface the card on the end frame (TV-player parity — closing
                 // straight out meant a natural end NEVER showed Play Now, AJ Oct 3)
-                if (hasNext && autonext) fireNext();
+                if (hasNext && autonext) fireNext(true);
                 else if (hasNext && state && !state.nextShown) { state.nextShown = true; nextCard.classList.remove('hidden'); }
                 else closePlayer(true);
             });
@@ -942,7 +1017,7 @@
                 if (resume) { seekTo(shuttle.pos); v.play().catch(() => {}); }
             };
             const shuttleStep = (dir) => {
-                if (!state?.dur) { seekTo(cur() + dir * state.step); return; }   // live/unknown-length: plain step
+                if (!state?.dur) { skipTo(cur() + dir * state.step); return; }   // live/unknown-length: plain step
                 const lvl = Math.max(-3, Math.min(3, shuttle.level + dir));
                 if (lvl === 0) { shuttleStop(true); return; }
                 if (!shuttle.level) { shuttle.pos = cur(); v.pause(); }
@@ -974,7 +1049,7 @@
                 b.onpointerup = () => { clearTimeout(t);
                     if (held) return;
                     if (shuttle.level) shuttleStep(dir);
-                    else seekTo(cur() + dir * state.step); };
+                    else skipTo(cur() + dir * state.step); };
                 b.onpointerleave = () => clearTimeout(t);
             };
             armSeekBtn('.wp-rew', -1);
@@ -1014,7 +1089,7 @@
                     dragging = false; bar.classList.remove('drag');
                     document.removeEventListener('pointermove', onMove);
                     document.removeEventListener('pointerup', onUp);
-                    if (state?.dur) seekTo(state.dur * frac(e.clientX));
+                    if (state?.dur) skipTo(state.dur * frac(e.clientX));
                 };
                 bar.addEventListener('pointerdown', (e) => {
                     if (!state?.dur) return;
@@ -1031,7 +1106,7 @@
                 ui.classList.remove('idle');
                 player.style.setProperty('--wpb', (player.querySelector('.wp-bottom').offsetHeight + 10) + 'px');   // Skip / Up Next / captions sit just above the icons
                 clearTimeout(hideT);
-                hideT = setTimeout(() => !v.paused && ui.classList.add('idle'), 3000);
+                hideT = setTimeout(() => !v.paused && epsPanel.classList.contains('hidden') && ui.classList.add('idle'), 3000);   // an open Episodes list doesn't fade under your finger
             };
             // TAP anywhere — video OR the black letterbox — toggles the controls, NEVER pauses.
             // Capture idle state on pointerDOWN: a tap fires a synthetic mousemove first, which
@@ -1040,18 +1115,30 @@
             let wasIdle = false;
             player.addEventListener('pointerdown', () => { wasIdle = ui.classList.contains('idle'); });
             player.onclick = (e) => {
-                if (e.target.closest('button, input, .wp-controls, .wp-menu, .wp-subpanel, .wp-infobox, .wp-next, .wp-bar')) return;
+                if (e.target.closest('button, input, .wp-controls, .wp-menu, .wp-eps, .wp-subpanel, .wp-infobox, .wp-next, .wp-bar')) return;
+                if (!epsPanel.classList.contains('hidden')) { epsPanel.classList.add('hidden'); wake(); return; }
                 menu.classList.add('hidden'); subPanel.classList.add('hidden');
                 if (wasIdle) wake();
                 else { clearTimeout(hideT); ui.classList.add('idle'); }
             };
             player.addEventListener('mousemove', wake); wake();
+            const mineK = player;   // Dec 31: THIS player's keys only - an old handler used to act on the next player opened (Esc closed a film without saving its place)
             document.addEventListener('keydown', function keys(e) {
-                if (!player) { document.removeEventListener('keydown', keys); return; }
+                if (!player || player !== mineK) { document.removeEventListener('keydown', keys); return; }
+                const typing = /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '') && e.target.type !== 'range';   // the report box: a space is a space
+                if (e.key === 'Escape') {
+                    // one step at a time: the open menu first, then the player
+                    const box = player.querySelector('.wp-reportbox'); if (box) { box.remove(); return; }
+                    const open = player.querySelector('.wp-menu:not(.hidden), .wp-subpanel:not(.hidden), .wp-eps:not(.hidden), .wp-infobox:not(.hidden)');
+                    if (open) { open.classList.add('hidden'); return; }
+                    if (!document.fullscreenElement) closePlayer(true);
+                    return;
+                }
+                if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
                 if (e.key === ' ') { e.preventDefault(); v.paused ? v.play() : v.pause(); }
-                if (e.key === 'ArrowLeft') seekTo(cur() - state.step);
-                if (e.key === 'ArrowRight') seekTo(cur() + state.step);
-                if (e.key === 'Escape' && !document.fullscreenElement) closePlayer(true);
+                if (e.key === 'ArrowLeft') skipTo(cur() - state.step);
+                if (e.key === 'ArrowRight') skipTo(cur() + state.step);
+                if (e.key === 'f' || e.key === 'F') player.querySelector('.wp-fs')?.click();
             });
 
             document.body.appendChild(player);
@@ -1355,12 +1442,12 @@
                         const d = await lvGuideData();
                         if (!d?.channels?.length) throw new Error('no guide data');
                         if (mounted !== fgEl) return;   // closed while loading
-                        CKGuide2.mount(mounted, {
-                            data: d,
+                        const g = CKGuide2.mount(mounted, {
+                            data: d, watching: { id: curCh, name: curName, logo: curLogo },
                             accent: (typeof PREF === 'function' && (PREF('accent', '') || '')) || '#7B5BF5',
                             onTune: async (cid, nm, lg, nwTxt) => {
                                 if (cid === curCh) { hideFullGuide(); return; }   // what's playing = fullscreen
-                                try { await hopTo(cid, nm, lg, nwTxt, () => {}); } catch {}
+                                try { await hopTo(cid, nm, lg, nwTxt, () => g.alive && g.setWatching({ id: curCh, name: curName, logo: curLogo })); } catch {}
                             },
                             canFavorite: () => { try { if (lvLocked) { lvNoPlay(); return false; } } catch {} return true; }, onFavorite: (cid, on) => { try { _lvFavSet(String(cid).replace(/^cklive:/, ''), on); } catch {} },
                             feedsUrl: (typeof SERVICE === 'string' && typeof S === 'object' && S.subKey) ? `${SERVICE}/live/${S.subKey}/games.json` : '',
@@ -1498,11 +1585,13 @@
             if (e.target.closest('button, input, .wp-controls, .lv-guidepanel, .wp-fullguide')) return;
             if (wasIdle) wake(); else { clearTimeout(hideT); ui.classList.add('idle'); }
         };
+        const mineE = player;   // Dec 31: this live player's Esc only
         document.addEventListener('keydown', function esc(e) {
-            if (!player) { document.removeEventListener('keydown', esc); return; }
+            if (!player || player !== mineE) { document.removeEventListener('keydown', esc); return; }
             // step-out ladder (TV parity): Esc with the full guide up = back to fullscreen;
             // Esc from fullscreen = leave the player.
             if (e.key === 'Escape') {
+                const box = player.querySelector('.wp-reportbox'); if (box) { box.remove(); return; }
                 if (fgEl) { hideFullGuide(); return; }
                 bail(); document.removeEventListener('keydown', esc);
             }

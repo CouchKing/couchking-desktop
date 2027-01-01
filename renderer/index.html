@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>CouchKing</title>
+<title>CouchKing TV</title>
 <!-- Add-to-Home-Screen: manifest + icons so the installed app shows the CouchKing logo,
      opens standalone (no browser chrome), and picks up the brand colors. (AJ Sep 22) -->
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,7 +14,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="CouchKing TV">
-<link rel="stylesheet" href="style.css?v=7f4740453c">
+<link rel="preconnect" href="https://image.tmdb.org">
+<link rel="preconnect" href="https://images.metahub.space">
+<link rel="preconnect" href="https://api.themoviedb.org" crossorigin>
+<link rel="preconnect" href="https://v3-cinemeta.strem.io" crossorigin>
+<link rel="preconnect" href="https://cinemeta-catalogs.strem.io" crossorigin>
+<link rel="stylesheet" href="style.css?v=26882dbbb9">
 </head>
 <body>
 <div id="app">
@@ -23,7 +28,7 @@
   <script>try{var _c=JSON.parse(localStorage.getItem("ck")||"null");if(_c&&_c.token)document.documentElement.classList.add("has-sess")}catch(e){}</script>
   <section id="view-auth" class="view">
     <div class="auth-card">
-      <img class="auth-logo" src="logo.png?v=dec28" alt="CouchKing">
+      <img class="auth-logo" src="logo.png?v=dec28" alt="CouchKing TV">
       <h1><span class="c1">Couch</span><span class="c2">King</span></h1>
       <p class="muted">One account, every device — your watchlist and history sync.</p>
       <input id="auth-email" type="email" placeholder="Email" autocomplete="username">
@@ -42,7 +47,7 @@
   <!-- SHELL: rail + content (Firestick layout, mouse-hover expand) -->
   <div id="shell" class="hidden">
     <nav id="rail">
-      <div class="rail-brand"><img src="logo.png?v=dec28" onerror="this.style.display='none'"><span class="rail-label"><span class="c1">Couch</span><span class="c2">King</span></span></div>
+      <div class="rail-brand"><img src="logo.png?v=dec28" onerror="this.style.display='none'"><span class="rail-label"><span class="c1">Couch</span><span class="c2">King</span> TV</span></div>
       <div id="rail-profile" class="rail-item"><span class="ricon" id="prof-avatar">👤</span><span class="rail-label" id="prof-name">Profile</span></div>
       <div class="rail-item nav" data-nav="search"><span class="ricon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28,-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09,-.59 4.23,-1.57l.27,.28v.79l5 4.99L20.49 19l-4.99,-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg></span><span class="rail-label">Search</span></div>
       <div class="rail-item nav" data-nav="home"><span class="ricon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></span><span class="rail-label">Home</span></div>
@@ -83,10 +88,6 @@
       <section id="view-downloads" class="page hidden"><div class="page-pad" id="downloads-body"></div></section>
 
       <section id="view-livetv" class="page hidden"><div class="page-pad">
-        <div class="lv-head"><h2>Live TV</h2>
-          <select id="lv-region" title="Region">
-            <option value="">🇺🇸 USA</option><option value="UK">🇬🇧 UK</option><option value="CA">🇨🇦 Canada</option>
-          </select></div>
         <div id="livetv-banner"></div>
         <div id="livetv-chips" class="lv-chips"></div><div id="livetv-grid" class="lv-grid"></div>
       </div></section>
@@ -115,10 +116,10 @@
   </div>
 
 </div>
-<script src="ck-web.js?v=1b94802127"></script>
-<script src="catalog.js?v=75f2cb051c"></script>
-<script src="guide2.js?v=33d9579886"></script>
-<script src="app.js?v=eca50d7c6f"></script>
+<script src="ck-web.js?v=aae045859b"></script>
+<script src="catalog.js?v=f2ba57ddb7"></script>
+<script src="guide2.js?v=302f1ea387"></script>
+<script src="app.js?v=3ad3d4d2a4"></script>
 <script src="tvnav.js?v=18641df94a"></script>
 </body>
 </html>

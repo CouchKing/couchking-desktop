@@ -32,7 +32,9 @@ select:focus, select:hover { border-color:var(--accent); }
 #rail { width:var(--rail); min-width:var(--rail); background:transparent; display:flex; flex-direction:column;
         padding:1rem .55rem; gap:.35rem; transition:width .18s ease, min-width .18s ease, background .18s ease;
         overflow:hidden; z-index:20; }
-#rail:hover { width:var(--rail-open); min-width:var(--rail-open); background:#0D0B18EE; }
+#rail:hover { width:var(--rail-open); min-width:var(--rail-open); background:#0D0B18; box-shadow:6px 0 24px #000A; }
+/* the open menu lies over the page instead of squeezing it (everything reflowed and the guide blinked) */
+@media (min-width:641px) { #rail { transition:width .18s ease, min-width .18s ease, margin-right .18s ease, background .18s ease; margin-right:0; } #rail:hover { margin-right:calc(var(--rail) - var(--rail-open)); } }
 .rail-brand { display:flex; align-items:center; gap:.6rem; padding:.4rem .5rem 1rem; font-weight:900; font-size:1.15rem; white-space:nowrap; }
 .rail-brand img { width:30px; height:30px; }
 .rail-item { display:flex; align-items:center; gap:.8rem; padding:.68rem .7rem; border-radius:12px;
@@ -74,7 +76,11 @@ select:focus, select:hover { border-color:var(--accent); }
 .epg-scroll::-webkit-scrollbar, .lv-guidepanel::-webkit-scrollbar,
 #web-player .wp-menu::-webkit-scrollbar { width:0; height:0; display:none; }
 .lvcw-row, .lvb-row, .epg-scroll, .lv-guidepanel, #web-player .wp-menu { scrollbar-width:none; }
-#content { scrollbar-width:thin; scrollbar-color:#3a3650 transparent; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width:thin; scrollbar-color:#3a3650 transparent; } }
+/* every bar that is left: slim and dark, no arrows */
+::-webkit-scrollbar { width:8px; height:8px; } ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+::-webkit-scrollbar-thumb { background:#3a3650; border-radius:4px; } ::-webkit-scrollbar-button { display:none; }
+.pic-strip { display:flex; gap:.5rem; overflow-x:auto; padding-bottom:.3rem; }
 #content::-webkit-scrollbar { width:8px; }
 #content::-webkit-scrollbar-track { background:transparent; }
 #content::-webkit-scrollbar-thumb { background:#3a3650; border-radius:4px; }
@@ -99,10 +105,12 @@ select:focus, select:hover { border-color:var(--accent); }
 .poster .badge-list { position:absolute; top:.4rem; right:.4rem; width:24px; height:24px; border-radius:50%;
                       background:var(--accent); color:#fff; font-size:.75rem; font-weight:900;
                       display:flex; align-items:center; justify-content:center; box-shadow:0 1px 6px #0008; }
-.poster .badge-done { position:absolute; top:.4rem; left:.4rem; width:24px; height:24px; border-radius:50%;
+.poster .badge-done, #web-player .wpe-pic .badge-done { position:absolute; top:.4rem; left:.4rem; width:24px; height:24px; border-radius:50%;
                       background:#000000D9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23F5C518' d='M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5C21.27 7.61 17 4.5 12 4.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z'/%3E%3C/svg%3E") center/16px no-repeat; box-shadow:0 1px 6px #0008; }
 /* "+N": new episodes aired since they last watched this show (synced newEpsSeen) */
-.poster .badge-new { position:absolute; bottom:.9rem; left:.4rem; background:var(--accent); color:#fff;
+/* top-left like the TV and phone apps (it sat on the S1 E1 label, AJ Dec 29); an eye goes under it */
+.poster .pwrap:has(.badge-new) .badge-done { top:2.05rem; }
+.poster .badge-new { position:absolute; top:.4rem; left:.4rem; background:var(--accent); color:#fff;
                      font-size:.72rem; font-weight:900; padding:.14rem .45rem; border-radius:99px;
                      box-shadow:0 1px 6px #0008; }
 .poster .cw-x { position:absolute; top:.4rem; right:.4rem; width:26px; height:26px; border-radius:50%;
@@ -141,6 +149,7 @@ select:focus, select:hover { border-color:var(--accent); }
 /* episode cards: thumb + progress + watched ✓ + spoiler blur */
 .ep { display:flex; gap:1rem; align-items:center; background:var(--card); border-radius:12px; padding:.65rem .85rem; margin-bottom:.5rem; cursor:pointer; }
 .ep:hover { background:var(--card2); }
+/* .ep.now: no purple box round the episode they're on (AJ Dec 30: "that purple box i dont like") */
 .ep .ep-thumb { position:relative; flex:0 0 150px; }
 .ep .ep-thumb img { width:150px; height:84px; object-fit:cover; border-radius:8px; background:#000; display:block; }
 .ep .ep-thumb img.blur { filter:blur(13px) saturate(.85); }
@@ -195,7 +204,11 @@ select:focus, select:hover { border-color:var(--accent); }
 .chip-grid { display:flex; flex-wrap:wrap; max-width:720px; }
 .chip.shelf { flex:0 1 calc(50% - .6rem); text-align:center; white-space:nowrap; overflow:hidden;
               text-overflow:ellipsis; background:#241F3D; }
-.chip.shelf.on { background:var(--accent); }
+.chip.shelf { display:flex; align-items:center; justify-content:space-between; gap:.6rem; text-align:left; background:#17142A; color:var(--muted); border-radius:12px; padding:.7rem .8rem .7rem .9rem; }
+.chip.shelf span { overflow:hidden; text-overflow:ellipsis; }
+.chip.shelf i { flex:none; width:22px; height:22px; box-sizing:border-box; border-radius:50%; border:2px solid #5A5378; }
+.chip.shelf.on { background:#2C2649; color:#fff; }
+.chip.shelf.on i { border:0; background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/15px no-repeat; }
 .lib-controls { display:flex; flex-wrap:wrap; align-items:center; margin:.7rem 0 .2rem; }
 
 /* ---- Top 10 shelf: giant ghost rank numeral tucked behind each poster ---- */
@@ -252,7 +265,7 @@ select:focus, select:hover { border-color:var(--accent); }
 #web-player .wp-clock { color:#fff; font-weight:800; font-size:1rem; text-shadow:0 1px 6px #000; }
 #web-player .wp-ends { color:#d8d5ea; font-weight:700; font-size:.8rem; text-shadow:0 1px 6px #000; }
 /* custom subtitle block: CENTERED, readable width — never native full-screen-wide cues */
-#web-player .wp-cue { position:absolute; left:50%; transform:translateX(-50%); bottom:9vh; max-width:68%;
+#web-player .wp-cue { position:absolute; left:0; right:0; margin:0 auto; width:fit-content; bottom:var(--cueb,9vh); max-width:68%;
                       color:#fff; font-weight:600; text-align:center; line-height:1.35; white-space:pre-line;
                       padding:.15em .45em; border-radius:6px; z-index:5; pointer-events:none; display:none; }
 /* big honest caching readout over the purple waiting clip (AJ Dec 7: % + seconds ON the
@@ -266,7 +279,7 @@ select:focus, select:hover { border-color:var(--accent); }
 #web-player .wp-skiprow { position:absolute; right:calc(1.5rem + env(safe-area-inset-right)); bottom:var(--wpb,150px); display:flex; gap:.5rem; align-items:center; transition:bottom .25s; }
 #web-player .wp-ui.idle ~ .wp-skiprow, #web-player .wp-ui.idle ~ .wp-next { bottom:calc(1.75rem + env(safe-area-inset-bottom)); }
 #web-player .wp-skiprow:has(~ .wp-next:not(.hidden)) { margin-bottom:125px; }
-#web-player:has(.wp-ui:not(.idle)) .wp-cue { bottom:max(9vh, var(--wpb,9vh)); }
+#web-player:has(.wp-ui:not(.idle)) .wp-cue { bottom:max(var(--cueb,9vh), var(--wpb,9vh)); }
 #web-player.staged .wp-skiprow, #web-player.staged .wp-next { display:none; }
 #web-player .wp-skip { background:#241F3DE6; color:#fff;
                        border:1px solid #FFFFFF3A; font-weight:800; padding:.7rem 1.3rem; border-radius:99px;
@@ -304,7 +317,8 @@ select:focus, select:hover { border-color:var(--accent); }
 #web-player .wp-rpt-row { display:flex; gap:.6rem; margin-top:.8rem; }
 #web-player .wp-rpt-send { background:var(--accent); color:#fff; border:0; border-radius:24px; padding:.55rem 1.3rem; font-weight:700; cursor:pointer; }
 #web-player .wp-rpt-cancel { background:#2C2649; color:#F2EFFF; border:0; border-radius:24px; padding:.55rem 1.3rem; font-weight:700; cursor:pointer; }
-#web-player .wp-bottom { padding:0 calc(1.4rem + env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) calc(1.4rem + env(safe-area-inset-left)); background:linear-gradient(0deg,#000D, transparent); }
+#web-player .wp-bottom { padding:0 calc(1.4rem + env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) calc(1.4rem + env(safe-area-inset-left)); background:linear-gradient(0deg,#000E, #0009 62%, transparent); padding-top:2.6rem; }
+#web-player .wp-bottom, #web-player .wp-top { text-shadow:0 1px 3px #000C, 0 0 8px #0008; } /* readable over a bright picture */
 #web-player .wp-bar { position:relative; height:6px; background:#FFFFFF3A; border-radius:99px; cursor:pointer; margin-bottom:.6rem; touch-action:none; }
 /* big invisible grab area so you can actually catch the bar with a finger (AJ Sep 26) */
 #web-player .wp-bar::before { content:''; position:absolute; left:0; right:0; top:-16px; bottom:-16px; }
@@ -414,8 +428,8 @@ select:focus, select:hover { border-color:var(--accent); }
 .color-pick button { width:34px; height:34px; border-radius:50%; border:2px solid transparent; cursor:pointer; opacity:.6; }
 .color-pick button.on { border-color:#fff; opacity:1; }
 /* drag-to-reorder shelves */
-.reorder-list { display:flex; flex-direction:column; gap:.4rem; max-width:520px; }
-.reorder-row { display:flex; align-items:center; gap:.6rem; background:var(--card2); border-radius:10px; padding:.6rem .8rem; cursor:grab; touch-action:none; user-select:none; }
+.reorder-list { margin-top:.8rem; display:flex; flex-direction:column; gap:.4rem; max-width:520px; }
+.reorder-row { display:flex; align-items:center; gap:.6rem; background:var(--card2); border-radius:10px; padding:.6rem .8rem; cursor:grab; user-select:none; }
 .reorder-row.dragging { opacity:.6; cursor:grabbing; box-shadow:0 4px 14px #000a; }
 .reorder-row .grip { color:var(--muted); font-size:1.1rem; }
 .reorder-row .num { color:var(--muted); min-width:1.4rem; }
@@ -431,7 +445,7 @@ select:focus, select:hover { border-color:var(--accent); }
 .stream-top { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
 .stream-title { color:#9aa; font-size:.85rem; margin-top:.2rem; }
 .stream-note { color:var(--accent); font-size:.85rem; margin-top:.15rem; }
-.chip { background:#2a2545; border-radius:999px; padding:.12rem .6rem; font-size:.78rem; }
+.chip-cast, .wtw .chip { background:#2a2545; border-radius:999px; padding:.12rem .6rem; font-size:.78rem; }
 .chip-dub { background:rgba(245,197,24,.22); color:var(--accent); font-weight:700; }
 .chip-sub { background:rgba(120,160,255,.18); color:#9db7ff; font-weight:700; }
 .chip-1080p, .chip-720p, .chip-cam { font-weight:600; }
@@ -470,7 +484,7 @@ select:focus, select:hover { border-color:var(--accent); }
 .lv-loading { color: #9b93c0; padding: 2rem 0; grid-column: 1/-1; text-align: center; }
 .wp-live { color: #ff5b5b; font-weight: 700; margin-right: .8rem; }
 /* guide rows — real-TV listing look */
-#livetv-grid { display: block; }
+#livetv-grid:not(.ckg2) { display: block; }   /* the guide lays itself out: this cut it to 2 rows on phones and froze Jump To (Dec 29) */
 .lvg-chrow { display: grid; grid-template-columns: 200px 1fr 220px 44px; gap: .9rem; align-items: center;
   background: #17132a; border: 1px solid rgba(255,255,255,.05); border-radius: 10px;
   padding: .55rem .8rem; margin-bottom: .45rem; cursor: pointer; }
@@ -541,9 +555,6 @@ select:focus, select:hover { border-color:var(--accent); }
 .lv-days { display:flex; gap:.4rem; margin:0 0 .7rem; }
 
 /* live-games banner + region head */
-.lv-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-#lv-region { background: #241f3d; color: #e8e4f8; border: 1px solid #3a3560; border-radius: 10px;
-  padding: .45rem .7rem; font-size: .9rem; cursor: pointer; }
 .lvb-strip { margin: .4rem 0 .9rem; }
 .lvb-h { font-size: .92rem; font-weight: 700; color: #e8e4f8; margin-bottom: .45rem; }
 .lvb-livehdr { color: #e94b6a; }
@@ -640,7 +651,6 @@ select:focus, select:hover { border-color:var(--accent); }
   .ep .ep-thumb img { width: 118px; height: 66px; }
 
   /* --- Live TV: tighter grid + a 2-column guide (drop the "next" column) --- */
-  .lv-head h2 { font-size: 1.4rem; }
   .lv-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: .55rem; }
   .lv-logo { height: 48px; } .lv-logo img { max-height: 48px; }
   .lvg-chrow { grid-template-columns: 60px minmax(0,1fr) 32px; gap: .5rem; padding: .5rem .6rem; }
@@ -667,6 +677,10 @@ select:focus, select:hover { border-color:var(--accent); }
 .ck-sheet-row.danger { color: #E5484D; }
 .ck-sheet-ic { width: 24px; text-align: center; font-size: 1.15rem; }
 @media (min-width: 641px) { .ck-sheet-ov { align-items: center; } .ck-sheet { border-radius: 16px; } }
+.ck-sheet-ov.at { background: transparent; }
+.ck-sheet-ov.at .ck-sheet { position: fixed; width: auto; min-width: 210px; max-width: 340px; padding: 6px; border-radius: 12px; border: 1px solid #37315C; box-shadow: 0 14px 40px #000A; animation: none; }
+.ck-sheet-ov.at .ck-sheet-row { padding: .55rem .7rem; font-size: .92rem; border-radius: 8px; }
+.ck-sheet-ov.at .ck-sheet-h { padding: .5rem .7rem .4rem; }
 
 /* instant row placeholders — poster-sized so the page scrolls before content lands */
 .skel-tile { flex:0 0 146px; height:219px; border-radius:10px; background:var(--card); opacity:.5; }
@@ -707,8 +721,6 @@ select:focus, select:hover { border-color:var(--accent); }
      Page order matches MainActivity buildLiveTvBody: title+region corner → games
      strips → search → chips → day tabs → ↻ CW strip → app-style guide rows. */
   #view-livetv .page-pad { max-width: 100%; overflow-x: hidden; }
-  .lv-head h2 { font-size: 1.35rem; }
-  #lv-region { flex: 0 0 auto; padding: .4rem .55rem; font-size: .85rem; }
   /* genre chips + day tabs = single horizontally scrollable rows, app-style */
   .lv-chips, .lv-days { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
     scrollbar-width: none; }
@@ -915,6 +927,7 @@ html.has-sess #view-auth { display: none; }
 .poster .noart .pcard { display:flex; }
 
 #hero .hero-bg { animation:ckfade .45s ease; }
+#hero .hero-bg.under, #hero .hero-bg.still { animation:none; }
 #hero .hero-logo { display:block; max-width:min(320px,70%); max-height:110px; object-fit:contain; object-position:left bottom; margin-bottom:.5rem;
                    filter:drop-shadow(0 2px 10px #000B); }
 @media (min-width:761px) { #hero { min-height:min(46vh,430px); } }
@@ -936,7 +949,8 @@ html.has-sess #view-auth { display: none; }
 #web-player .wp-stage.wait .wps-own { display:block; }
 #web-player .wp-stage.pct .wps-bar { display:block; } #web-player .wp-stage.pct .ck-ring { display:none; }
 #web-player.staged .wp-center { display:none; }
-#web-player .wp-spin { position:absolute; left:50%; top:50%; width:84px; height:84px; margin:-42px 0 0 -42px; border-radius:50%; background:#00000073;
+#web-player.staged .wp-bottom { visibility:hidden; }   /* Dec 31: no "0:00 / –:––" bar over the loading screen (visibility, not display: wake() measures it) */
+#web-player .wp-spin { position:absolute; left:50%; top:50%; width:84px; height:84px; margin:-42px 0 0 -42px; 
     display:none; align-items:center; justify-content:center; pointer-events:none; }
 #web-player .wp-spin.on { display:flex; animation:ckfade .18s ease; }
 #web-player.buffering .wp-center .wp-pp { visibility:hidden; }
@@ -1003,7 +1017,125 @@ html.has-sess #view-auth { display: none; }
 #ck-staywatch .sw-left { color:#B9B3D3; font-size:.9rem; margin-top:8px; font-variant-numeric:tabular-nums; }
 .kid-set .ck-ask-card{max-height:92vh;overflow:auto}
 
-/* plan message cards (Dec 30) */
+/* Dec 29: tester fixes */
+#prof-avatar:has(> .ckpic), #prof-avatar:empty { width:28px; height:28px; min-width:28px; flex:none; }
+.lv-none::before { display:none !important; }
+.poster .pwrap.noart { width:146px; height:219px; }
+.ep .et .ep-desc { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; max-height:none; }
+@media (max-width:760px) {
+  .poster .pwrap.noart { width:30vw; height:45vw; }
+  .ep .ep-thumb { flex-basis:118px; }
+  /* the arrows sat on the words: top right corner, out of the way */
+  #hero .hero-arr { top:10px !important; transform:none !important; right:10px !important; left:auto !important; padding:.25rem .75rem; }
+  #hero .hero-arr[data-d="-1"] { right:58px !important; }
+}
+
+/* Dec 29, second round of testing */
+@media (max-width:640px) { #web-player .wp-cue { max-width:92%; } }
+#prof-avatar { width:28px; min-width:28px; height:28px; flex:none; }
+.lvg-chrow { grid-template-columns:200px minmax(0,1fr) 220px 44px 44px; }
+.lvg-chrow .lvg-favb { margin-right:0 !important; }
+@media (max-width:640px) { .lvg-chrow { grid-template-columns:60px minmax(0,1fr) 32px 32px; } }
+.prof-card { box-sizing:border-box; width:min(420px, calc(100vw - 2rem)); min-width:0; max-height:calc(100dvh - 2rem); overflow-y:auto; overflow-x:hidden; }
+.prof-card > * { min-width:0; flex:none; }
+.prof-card input { width:100%; box-sizing:border-box; }
+/* a phone held sideways: the side menu fits, or scrolls */
+@media (max-height:520px) and (min-width:641px) {
+  #rail { overflow-y:auto; overflow-x:hidden; scrollbar-width:none; }
+  #rail::-webkit-scrollbar { display:none; }
+  .rail-brand { display:none; }
+  .rail-item { padding:.42rem .7rem; }
+}
+@media (max-width:760px) {
+  .chip-cast { padding:.45rem .8rem; font-size:.82rem; }
+}
+
+/* Episodes inside the player */
+#web-player .wp-eps { position:absolute; top:0; right:0; bottom:0; width:min(430px,100%); box-sizing:border-box; background:#101018FA; z-index:130;
+  display:flex; flex-direction:column; padding:calc(.9rem + env(safe-area-inset-top)) .7rem calc(.6rem + env(safe-area-inset-bottom)); pointer-events:auto; animation:wpeIn .18s ease-out; }
+#web-player .wp-eps.hidden { display:none; }
+@keyframes wpeIn { from { transform:translateX(40px); opacity:0; } }
+#web-player .wpe-top { display:flex; gap:.4rem; overflow-x:auto; flex:none; padding-bottom:.6rem; scrollbar-width:none; }
+#web-player .wpe-top::-webkit-scrollbar { display:none; }
+#web-player .wpe-top button { flex:none; background:#241F3D; color:#CFC9EE; border-radius:99px; padding:.5rem 1rem; font-weight:700; font-size:.85rem; }
+#web-player .wpe-top button.on { background:var(--accent); color:#fff; }
+#web-player .wpe-list { overflow-y:auto; flex:1; position:relative; scrollbar-width:thin; scrollbar-color:#3a3650 transparent; overscroll-behavior:contain; }
+#web-player .wpe-row { display:flex; gap:.8rem; align-items:center; width:100%; text-align:left; background:transparent; color:#fff; border-radius:12px; padding:.5rem; }
+#web-player .wpe-row.on { background:#FFFFFF1A; }
+#web-player .wpe-row:disabled { opacity:.45; cursor:default; }
+@media (hover:hover) { #web-player .wpe-row:hover:not(:disabled) { background:#332D55; } }
+#web-player .wpe-pic { position:relative; flex:none; width:128px; height:72px; border-radius:8px; overflow:hidden; background:#241F3D; }
+#web-player .wpe-pic img { width:100%; height:100%; object-fit:cover; display:block; }
+#web-player .wpe-row > div:last-child { min-width:0; display:flex; flex-direction:column; gap:.25rem; }
+#web-player .wpe-row b { font-size:.9rem; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+#web-player .wpe-row span { color:var(--muted); font-size:.78rem; }
+#web-player .wpe-row.on span { color:var(--accent); font-weight:700; }
+.prof-card, .prof-card div, .ck-ask-card, #web-player .wp-subpanel { scrollbar-width:thin; scrollbar-color:#3a3650 transparent; }
+#web-player .wpe-head { display:flex; gap:.5rem; align-items:flex-start; flex:none; }
+#web-player .wpe-head .wpe-top { flex:1; min-width:0; }
+#web-player .wpe-head > button { flex:none; width:40px; height:38px; border-radius:99px; background:#241F3D; color:#fff; font-weight:800; }
+@media (max-width:640px) { #web-player .wp-controls { gap:0; } #web-player .wp-controls .wp-cell { flex:1 1 0; min-width:0; } #web-player .wp-controls .wp-btn { padding:0; width:min(36px,100%); aspect-ratio:1; display:flex; align-items:center; justify-content:center; font-size:.8rem; overflow:visible; } }
+/* Player buttons are just the icon, no circles or boxes behind them (AJ Dec 28/29, same as the TV app) */
+#web-player .wp-cell .wp-btn, #web-player .wp-cell .wp-btn.on, #web-player .wp-center .wp-btn, #web-player .wp-btn.wp-corner { background:none; box-shadow:none; }
+#web-player .wp-cell .wp-btn .wpi { width:30px; height:30px; }
+#web-player .wp-center .wp-btn .wpi { width:42px; height:42px; }
+#web-player .wp-center .wp-pp .wpi { width:64px; height:64px; }
+#web-player .wp-cell .wpi, #web-player .wp-center .wpi, #web-player .wp-corner .wpi { filter:drop-shadow(0 1px 5px #000000B3); }
+@media (hover:hover) { #web-player .wp-cell .wp-btn:hover, #web-player .wp-center .wp-btn:hover, #web-player .wp-btn.wp-corner:hover { background:none; color:var(--accent); } }
+#web-player .wp-cell .wp-btn:focus-visible, #web-player .wp-center .wp-btn:focus-visible { outline:none; color:var(--accent); }
+@media (max-width:640px) { #web-player .wp-cell .wp-btn .wpi { width:26px; height:26px; } #web-player .wp-center .wp-btn .wpi { width:36px; height:36px; } #web-player .wp-center .wp-pp .wpi { width:54px; height:54px; } }
+#web-player .wp-spin .ck-ring { filter:drop-shadow(0 0 5px #00000099); }
+
+/* the banner's left arrow sat on the title: the words start next to it */
+@media (min-width:761px) { #hero:has(.hero-arr) .hero-body { padding-left:4.6rem; } }
+/* a phone held sideways: Live TV gives its height to the channels (tabs, search and the info strip used all of it) */
+@media (max-height:520px) and (min-width:641px) {
+  #view-livetv .page-pad { padding-top:.4rem; }
+  #view-livetv .lv-chips { margin:0 0 .4rem; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
+  #view-livetv .lv-chips > * { flex:0 0 auto; }
+  #view-livetv .lv-chips input { order:-1; width:190px; }
+  #livetv-grid.ckg2 { height:calc(100dvh - 4.4rem) !important; min-height:220px; }
+  .ckg2 .ckg2-det, .ckg2 .ckg2-legend { display:none; }
+}
+
+/* On Now: channel cards with their logo and how far along the show is; on a computer the sections are rows down the page */
+.lvb-card.ch { display:flex; gap:.7rem; align-items:center; }
+.lvb-l { width:38px; height:38px; flex:none; display:flex; align-items:center; justify-content:center; }
+.lvb-l img { max-width:100%; max-height:100%; object-fit:contain; }
+.lvb-x { min-width:0; flex:1; }
+.lvb-bar { height:3px; border-radius:2px; background:#3a3560; margin-top:.4rem; overflow:hidden; }
+.lvb-bar i { display:block; height:100%; background:var(--accent); }
+.lvb-more { display:none; }
+@media (min-width:701px) {
+  .lvo .lvb-row { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); overflow:visible; }
+  .lvo .lvb-card { min-width:0; max-width:none; }
+  .lvo .lvb-strip:not(.open) .over { display:none; }
+  .lvo .lvb-strip { margin-bottom:1.5rem; }
+  .lvo .lvb-h { display:flex; align-items:center; gap:.35rem; font-size:1.05rem; }
+  .lvo .lvb-more:not([hidden]) { display:inline-block; margin-left:auto; background:none; border:0; color:var(--accent); font:inherit; font-size:.85rem; cursor:pointer; padding:.2rem .4rem; }
+  .lvo .lvb-more:hover { color:#fff; }
+}
+
+.lvb-l b, .gc-l b { font-size:.62rem; color:#C9C2F2; background:#2C2649; border-radius:5px; padding:.3rem .28rem; }
+.lvb-l { width:44px; }
+/* game cards (the TV app's scoreboard): tag and clock, then one team per line */
+.lvb-card.gc { background:#1E1A33; padding:.65rem .8rem; }
+.gc.over-game { cursor:default; }
+.gc-h { display:flex; align-items:center; gap:.5rem; min-height:1.15rem; }
+.gc-p { font-size:.64rem; font-weight:800; letter-spacing:.02em; padding:.16rem .5rem; border-radius:10px; white-space:nowrap; }
+.gc-p.live { background:#E5484D; color:#fff; } .gc-p.brk { background:#F5B83D; color:#1B1400; } .gc-p.fin { background:#3A3557; color:#fff; }
+.gc-p.soon { background:var(--accent); color:#fff; } .gc-p.when { background:#2C2649; color:#C9C2F2; }
+.gc-c { font-size:.74rem; color:#C9C2F2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.gc-t { display:flex; align-items:center; gap:.55rem; margin-top:.4rem; color:#fff; }
+.gc-t.dim { color:#9b93c0; }
+.gc-l { width:30px; height:30px; flex:none; display:flex; align-items:center; justify-content:center; }
+.gc-l img { max-width:100%; max-height:100%; object-fit:contain; }
+.gc-n { flex:1; min-width:0; font-size:.92rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .gc-n i { font-style:normal; font-size:.75em; }
+.gc-t.lead .gc-n { font-weight:700; }
+.gc-s { font-size:1.15rem; font-weight:800; font-variant-numeric:tabular-nums; }
+.gc-f { margin-top:.5rem; } .gc-f.sit { color:#F5B83D; } .gc-f.rz { color:#FF6B6B; }
+@media (max-width:700px) { .lvb-card.gc { min-width:210px; } }
+
 .ck-plan{max-width:480px;margin:1rem 0;padding:1.8rem 1.6rem 1.7rem;border-radius:22px;background:radial-gradient(120% 90% at 50% 0,#2B2350,#171329 70%);border:1px solid #7B5BF566;text-align:center;box-shadow:0 18px 50px #0007}
 .ck-plan img{width:104px;height:104px;display:block;margin:0 auto .7rem}
 .ck-plan b{display:block;font-size:1.5rem;line-height:1.2;font-weight:800}
@@ -1021,6 +1153,15 @@ html.has-sess #view-auth { display: none; }
 #ep-streams .ck-plan img,#d-streams .ck-plan img{grid-row:1/7;width:128px;height:128px;margin:0}
 #ep-streams .ck-plan .bt,#d-streams .ck-plan .bt{justify-content:flex-start;margin-top:.9rem}#ep-streams .ck-plan .at,#d-streams .ck-plan .at{margin-top:.6rem}}
 .ck-plan-ov.in-player{position:absolute;background:#0B0914;z-index:60}
+
+/* where the keyboard is */
+.srow:focus-visible, .srow-select:focus-visible, .rail-item:focus-visible, .set2-cat:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+.reorder-row .grab { flex:none; width:34px; height:34px; margin:-.3rem 0 -.3rem -.4rem; touch-action:none; opacity:.55;
+  background:linear-gradient(currentColor,currentColor) center 11px/16px 2px no-repeat, linear-gradient(currentColor,currentColor) center 16px/16px 2px no-repeat, linear-gradient(currentColor,currentColor) center 21px/16px 2px no-repeat; }
+@media (pointer:coarse) { .reorder-row .ro-btns button { min-width:42px; min-height:38px; } }
+/* two "Certified Fresh" tiles read the same when the end was cut off */
+@media (max-width:640px) { .chip.shelf { white-space:normal; } .chip.shelf span { overflow:visible; line-height:1.25; } }
 
 /* Play / Resume and Start from beginning (Play buttons setting) — AJ Dec 30: "can the play/resume look better" */
 button.pbtn { display:inline-flex; align-items:center; gap:.75rem; min-height:56px; padding:.55rem 1.6rem .55rem .7rem; border-radius:999px; text-align:left;
@@ -1061,11 +1202,10 @@ button.pbtn.wait, button.rbtn.wait { pointer-events:none; animation:pbwait .8s e
 .lvu-ch:hover { background:var(--accent); }
 .lvu-bell { grid-area:bell; width:40px; height:40px; border-radius:50%; border:1px solid #3a3560; background:transparent; color:#aaa6c8; display:grid; place-items:center; cursor:pointer; padding:0; }
 .lvu-bell.on { background:var(--accent); color:#fff; border-color:transparent; }
-@media (max-width:700px) {
-  .lvu-list { grid-template-columns:1fr; }
-  .lvu-g { grid-template-columns:56px minmax(0,1fr) 40px; grid-template-areas:"time teams bell" "time side bell"; row-gap:6px; }
-  .lvu-side { flex-direction:row; align-items:center; justify-content:flex-start; flex-wrap:wrap; max-width:none; gap:8px; }
-}
+/* the channel sits under the teams at every width, so team names keep the whole row */
+.lvu-g { grid-template-columns:62px minmax(0,1fr) 40px; grid-template-areas:"time teams bell" "time side bell"; row-gap:6px; }
+.lvu-side { flex-direction:row; align-items:center; justify-content:flex-start; flex-wrap:wrap; max-width:none; gap:8px; }
+@media (max-width:700px) { .lvu-list { grid-template-columns:1fr; } }
 
 /* Episode page (AJ Dec 31): the episode's picture beside its name, Play / Start from beginning / Mark watched in one row;
    with the stream list on, the list sits under this header */
@@ -1155,3 +1295,32 @@ button.pbtn.off { filter:grayscale(1); opacity:.6; pointer-events:none; box-shad
 /* loading screen: the quality that is about to play, under the title */
 #web-player .wps-q { display:inline-block; margin:.45rem auto 0; padding:.2rem .7rem; border-radius:999px; background:rgba(255,255,255,.16); font-size:.9rem; font-weight:800; letter-spacing:.03em; }
 #web-player .wps-q.cam { background:#c0392b; }
+
+/* Dec 31: the sharp episode picture lies over the small one and fades in on top (no empty frame between them) */
+#episode-body.ep-pb .ep-still { position:relative; }
+#episode-body.ep-pb .ep-still img.ep-still-big { position:absolute; inset:0; opacity:0; transition:opacity .35s ease; }
+#episode-body.ep-pb .ep-still img.ep-still-big.in { opacity:1; }
+
+/* ANIME (Dec 31): the Dub | Sub switch beside Play -- ONE control, the wanted kind filled with the accent colour.
+   End of the buttons row on wide screens; a line of its own under the buttons on a phone. */
+.anime-sw-wrap { display:inline-flex; align-items:center; }
+.d-btns button.anime-sw { flex:0 0 auto; display:inline-flex; align-items:center; gap:0; min-height:0; padding:4px; border-radius:999px;
+  background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.33); color:#fff; cursor:pointer; box-shadow:none; transform:none; filter:none; }
+.d-btns button.anime-sw:hover, .d-btns button.anime-sw:focus-visible { background:rgba(255,255,255,.1); border-color:#fff; box-shadow:0 0 0 1px #fff; }
+.anime-sw span { padding:.42rem .9rem; border-radius:999px; font-size:.86rem; font-weight:500; line-height:1.1; color:rgba(255,255,255,.62); }
+.anime-sw span.on { background:var(--accent); color:#fff; font-weight:800; }
+.anime-only { padding:.4rem .65rem; font-size:.84rem; color:rgba(255,255,255,.6); white-space:nowrap; }
+@media (max-width:640px) { .d-btns .anime-sw-wrap { flex:1 1 100%; margin-top:.1rem; } }
+
+/* ===== batch 2 (Dec 31, tester findings) ===== */
+/* [FIX 3] Play keeps the room for its quality label while the streams load (the placeholder is there but not seen); the real one fades in */
+.pbtn .pb-q.ph { visibility:hidden; }
+.pbtn .pb-q.fade { animation:pbqin .15s ease-out; }
+@keyframes pbqin { from { opacity:0; } to { opacity:1; } }
+@media (prefers-reduced-motion:reduce) { .pbtn .pb-q.fade { animation:none; } }
+/* [FIX 9] phone episode page: a long description is cut to 4 lines with "more" */
+.ep-more { display:none; }
+@media (max-width:640px) {
+  #episode-body .ep-desc-c:not(.open) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; line-clamp:4; overflow:hidden; }
+  #episode-body .ep-more { display:inline-block; background:none; padding:.1rem 0 .3rem; margin:-.3rem 0 .2rem; color:var(--accent); font-size:.9rem; font-weight:700; }
+}

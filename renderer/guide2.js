@@ -14,6 +14,7 @@
 //       onTune: (cid, name, logo, nowTitle) => {},   // cid = 'cklive:<id>' like the apps
 //       onFavorite: (cid, on) => {},                 // bare channel id, true = starred
 //   });
+//   opts.watching: { id, name, logo } = the channel that is playing: its own first row, cursor on it (g.setWatching moves it)
 //   g.refresh(newData) / g.setAccent(hex) / g.unmount()  (also CKGuide2.unmount(el))
 (function () {
 'use strict';
@@ -39,17 +40,23 @@ const blend = (a, b, f) => {   // ColorUtils.blendARGB equivalent
 // event-feed channel names carry provider junk — port of ckCleanChannelName (AJ Nov 7
 // "name it properly please"): "UFC: UFC Fight Night : English 2026-11-07 22:00" → "UFC Fight Night"
 function cleanName(n) {
-    return String(n || '')
+    const caps = (x) => / /.test(x) && x === x.toUpperCase() && /[A-Z]{5}/.test(x) ? x.toLowerCase().replace(/(^|[\s.-])[a-z]/g, c => c.toUpperCase()) : x;
+    return caps(String(n || '')
         .replace(/\s*[:\-–]?\s*\(?English\)?(?=\s|$)/gi, ' ')
         .replace(/\(?\d{4}-\d{2}-\d{2}[ T]?[\d:]*\)?/g, '')
         .replace(/^\(\d+\)\s*/, '')
         .replace(/^(UFC|NFL|NBA|MLB|NHL|NCAAF?B?\s*\d*|BOXING\s*\d*)\s*:\s*/i, '')
-        .replace(/\s{2,}/g, ' ').trim().replace(/[:\-–]+$/, '').trim();
+        .replace(/\s{2,}/g, ' ').trim().replace(/[:\-–]+$/, '').trim());
 }
 
 const fmtT = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const fmtD = (ms) => new Date(ms).toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
 
+// "Smithsonian Channel Selects" → "SC", "FS1" → "FS1"
+function initials(n) {
+    const w = String(n || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+    return !w.length ? '?' : w.length === 1 || w[0].length <= 3 && w[0] === w[0].toUpperCase() ? w[0].slice(0, 4).toUpperCase() : (w[0][0] + w[1][0]).toUpperCase();
+}
 function ellipsize(ctx, s, maxW) {
     if (maxW <= 0) return '';
     if (ctx.measureText(s).width <= maxW) return s;
@@ -65,11 +72,11 @@ function ellipsize(ctx, s, maxW) {
 const CSS = `
 .ckg2{display:flex;flex-direction:column;background:${BG};color:${FG};font-family:${FONTS};
   border-radius:12px;overflow:hidden;outline:none;min-height:320px}
-.ckg2-tabs{display:flex;gap:8px;align-items:center;padding:8px 10px 6px;flex:none}
-.ckg2-tab{background:${CELL};color:${DIM};border:1px solid ${CELL_LINE};border-radius:16px;
-  padding:5px 14px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
-.ckg2-tab.on{background:var(--ckg2-accent,#7B5BF5);color:#fff;border-color:transparent}
-.ckg2-now{margin-left:auto}
+.ckg2-nav{position:absolute;top:0;right:0;height:28px;display:flex;gap:4px;align-items:center;padding:0 4px 0 26px;background:linear-gradient(90deg,transparent,${BG} 22px)}
+.ckg2-nav button{height:24px;min-width:32px;padding:0 9px;background:${CELL};color:#fff;border:1px solid ${CELL_LINE};border-radius:7px;font:700 15px/1 ${FONTS};cursor:pointer}
+.ckg2-nav button:nth-child(2){font-size:12px}
+.ckg2-nav button:hover{background:var(--ckg2-accent,#7B5BF5);border-color:transparent}
+.ckg2-nav button[hidden]{display:none}
 .ckg2-det{display:flex;align-items:center;gap:10px;padding:4px 12px 8px;min-height:58px;flex:none}
 .ckg2-det img{width:26px;height:26px;object-fit:contain;flex:none}
 .ckg2-det-mid{min-width:0;flex:1}
@@ -77,12 +84,16 @@ const CSS = `
   display:flex;align-items:center;gap:10px}
 .ckg2-det-bar{width:150px;height:3px;background:#241F3D;flex:none;border-radius:2px;overflow:hidden}
 .ckg2-det-bar>div{height:100%;background:var(--ckg2-accent,#7B5BF5)}
-.ckg2-det-t{font-size:17px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-top:2px}
-.ckg2-det-d{color:${DIM};font-size:12px;max-height:2.6em;overflow:hidden;padding-top:2px}
+.ckg2-det-t{font-size:17px;line-height:1.3;min-height:1.3em;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-top:2px}
+.ckg2-det-d{color:${DIM};font-size:12px;line-height:1.3;height:2.6em;overflow:hidden;margin-top:2px}
 .ckg2-cv{flex:1;min-height:0;display:block;width:100%;height:100%;cursor:default;touch-action:none}
 .ckg2-cvwrap{flex:1;min-height:0;min-width:0;position:relative}
-.ckg2-body{flex:1;min-height:0;display:flex;gap:8px}
-.ckg2-jump{width:190px;flex:none;overflow-y:auto;display:none;scrollbar-width:thin;padding-right:2px}
+.ckg2-body{flex:1;min-height:0;display:flex;gap:8px;position:relative}
+.ckg2.has-jump .ckg2-body::before,.ckg2.has-jump .ckg2-body::after{position:absolute;left:0;width:182px;height:40px;z-index:2;pointer-events:none;text-align:center;font-size:15px;color:#fff}
+.ckg2.has-jump .more-dn::after{content:'';bottom:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='12' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3l8 6 8-6'/%3E%3C/svg%3E") center 24px no-repeat,linear-gradient(transparent,${BG} 80%)}
+.ckg2.has-jump .more-up::before{content:'';top:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='12' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9l8-6 8 6'/%3E%3C/svg%3E") center 4px no-repeat,linear-gradient(${BG} 20%,transparent)}
+@media(max-width:900px){.ckg2.has-jump .ckg2-body::before,.ckg2.has-jump .ckg2-body::after{display:none}}
+.ckg2-jump{width:190px;flex:none;overflow-y:auto;display:none;padding-right:2px}
 .ckg2.has-jump .ckg2-jump{display:block}
 .ckg2-jump-h{font-size:11px;letter-spacing:.08em;color:#8E88AA;padding:7px 12px 6px}
 .ckg2-jump button{display:block;width:100%;text-align:left;background:none;border:0;color:#C9C2F2;font:inherit;font-size:14px;padding:8px 12px;border-radius:9px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -90,7 +101,7 @@ const CSS = `
 .ckg2-jump button.on{background:#2E2752;color:#fff}
 .ckg2-jump button.red::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#E64545;margin-right:8px;vertical-align:middle}
 @media(max-width:900px){.ckg2.has-jump .ckg2-jump{display:none}}
-.ckg2-legend{color:#6F6895;font-size:11px;padding:5px 12px 8px;flex:none;white-space:nowrap;
+.ckg2-legend{color:#6F6895;font-size:11px;padding:5px 12px 8px;flex:none;white-space:pre;
   overflow:hidden;text-overflow:ellipsis}
 @media(max-width:700px){.ckg2-legend{display:none}.ckg2-det-bar{width:90px}.ckg2-det-t{font-size:15px}}
 `;
@@ -103,6 +114,7 @@ function injectCss() {
 
 const HALF = 1800e3, DAY = 86400e3;
 
+const PLACE = new WeakMap();
 function Guide2(root, opts) {
     this.root = root;
     this.opts = opts || {};
@@ -121,6 +133,10 @@ function Guide2(root, opts) {
 
     // cursor (pure state) + camera — the whole point of the port
     this.curRow = -1; this.curEntry = 0; this.inChannelCol = true;
+    this._place = PLACE.get(root); PLACE.delete(root);   // coming back from the player: same rows, same time
+    if (this._place && Date.now() - this._place.at > 30 * 60e3) this._place = null;
+    if (this._place && this._place.key !== (this.opts.placeKey || '')) this._place = null;
+    if (this._place) { this.games = this.opts.gamesUrl ? this._place.games : null; this.extra = this.opts.extraUrl ? this._place.extra : null; }
     this.travelMs = -1;        // ↑/↓ keeps you at this time, not each entry's start (AOSP)
     this.shiftPx = 0; this.scrollY = 0;
     this.cursorChannel = null;
@@ -139,7 +155,7 @@ function Guide2(root, opts) {
     // now-line / live-tint / detail progress ride the clock — one 30s tick (spec: "single 30s now tick")
     this._touchedAt = 0;
     const touched = () => { this._touchedAt = Date.now(); };
-    for (const ev of ['keydown', 'pointerdown', 'wheel', 'touchmove']) this.root.addEventListener(ev, touched, { passive: true });
+    for (const ev of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchmove']) this.root.addEventListener(ev, touched, { passive: true });
     this._tick = setInterval(() => { if (this.alive) { this._keepUp(); this.invalidate(); this._notifyCursor(true); } }, 30e3);
     this._onVis = () => { if (!this.alive) return document.removeEventListener('visibilitychange', this._onVis);
         if (!document.hidden) this._keepUp(); };
@@ -155,23 +171,6 @@ _buildDom() {
     r.tabIndex = 0;
     r.style.setProperty('--ckg2-accent', this.accent);
     r.innerHTML = '';
-    const now = Date.now();
-    const tabs = document.createElement('div'); tabs.className = 'ckg2-tabs';
-    // 4 day tabs like the current web guide (server ships 96h)
-    for (let o = 0; o < 4; o++) {
-        const b = document.createElement('button');
-        b.className = 'ckg2-tab' + (o === this.day ? ' on' : '');
-        b.textContent = o === 0 ? 'Today' : o === 1 ? 'Tomorrow'
-            : new Date(now + o * DAY).toLocaleDateString('en-US', { weekday: 'long' });
-        b.onclick = () => this._setDay(o);
-        tabs.appendChild(b);
-    }
-    const nb = document.createElement('button');
-    nb.className = 'ckg2-tab ckg2-now'; nb.textContent = '⦿ Now';
-    nb.onclick = () => { if (this.day !== 0) this._setDay(0); this.snapToNow(); };
-    tabs.appendChild(nb);
-    this.tabsEl = tabs;
-
     const det = document.createElement('div'); det.className = 'ckg2-det';
     det.innerHTML = `<img alt="" style="display:none"><div class="ckg2-det-mid">
         <div class="ckg2-det-ch"><span class="ckg2-det-nm"></span><div class="ckg2-det-bar" style="display:none"><div></div></div></div>
@@ -181,23 +180,35 @@ _buildDom() {
         bar: det.querySelector('.ckg2-det-bar'), fill: det.querySelector('.ckg2-det-bar>div'),
         title: det.querySelector('.ckg2-det-t'), desc: det.querySelector('.ckg2-det-d'),
     };
-    this.det.logo.onerror = () => { this.det.logo.style.display = 'none'; };   // never a broken-img hole
+    this.det.logo.onerror = () => { this.det.logo.removeAttribute('src'); };   // never a broken-img hole
 
     const wrap = document.createElement('div'); wrap.className = 'ckg2-cvwrap';
     this.cv = document.createElement('canvas'); this.cv.className = 'ckg2-cv';
     wrap.appendChild(this.cv);
+    // later / earlier with a plain mouse: no trackpad needed. "Now" is only there once you have moved away from now
+    const nv = document.createElement('div'); nv.className = 'ckg2-nav';
+    const btn = (txt, tip, go) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = tip;
+        b.onclick = () => { go(); try { r.focus({ preventScroll: true }); } catch {} }; nv.appendChild(b); return b; };
+    this.navL = btn('‹', 'Earlier', () => this._slide(-1));
+    this.navN = btn('Now', 'Back to now', () => this.snapToNow(true));
+    this.navR = btn('›', 'Later', () => this._slide(1));
+    wrap.appendChild(nv);
     this.ctx = this.cv.getContext('2d');
 
     const legend = document.createElement('div'); legend.className = 'ckg2-legend';
-    legend.textContent = '▲ ▼  channels      ◀ ▶  programs      Enter  watch      F / right-click  ★ favorite      drag or scroll to pan';
+    legend.textContent = 'Click or Enter  watch      Arrow keys  move around      ‹ ›  earlier / later      Right-click  ★ favorite, or 🔔 remind me on a later show';
 
     // JUMP TO (Dec 26, TV parity): a section list beside the grid on wide screens — 🔎 Search
     // first, then every section once; click = scroll the guide there
     const body = document.createElement('div'); body.className = 'ckg2-body';
     this.jumpEl = document.createElement('div'); this.jumpEl.className = 'ckg2-jump';
+    // fades out with an arrow wherever the list goes on
+    this._more = () => { const e = this.jumpEl, p = e.parentElement; if (!p) return;
+        p.classList.toggle('more-dn', e.scrollTop + e.clientHeight < e.scrollHeight - 6); p.classList.toggle('more-up', e.scrollTop > 6); };
+    this.jumpEl.addEventListener('scroll', this._more, { passive: true });
     if (this.opts.jump) r.classList.add('has-jump');
     body.append(this.jumpEl, wrap);
-    r.append(tabs, det, body, legend);
+    r.append(det, body, legend);
 },
 
 _metrics() {
@@ -229,6 +240,7 @@ async _load() {
     }
     this._build();
     this.snapToNow(true);
+    this._restorePlace();
     // Local + 24/7 sections (their own file, so the main guide stays small) land behind the grid
     if (o.extraUrl && !this.extra) {
         fetch(o.extraUrl, { credentials: 'same-origin' }).then(r => r.json()).then(x => {
@@ -241,7 +253,8 @@ async _load() {
     if (o.feedsUrl && !o.gamesUrl && !this.feedGames) {
         fetch(o.feedsUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => { if (g && Array.isArray(g.sports)) this.feedGames = g; }).catch(() => {});
     }
-    if (o.gamesUrl && !this.games) {
+    if (o.gamesUrl && !this._gamesOn) {
+        this._gamesOn = true;
         fetch(o.gamesUrl, { credentials: 'same-origin' }).then(r => r.json()).then(g => {
             if (!this.alive || !g || !Array.isArray(g.sports)) return;
             this.games = g; this._build();
@@ -257,19 +270,12 @@ async _load() {
     }
 },
 
+setWatching(w) { this.opts.watching = w; this._build(); },
 refresh(data) { if (data) { this.data = data; this.favFlips.clear(); this._build(); } },
 setAccent(hex) {
     this.accent = hex || '#7B5BF5';
     this.root.style.setProperty('--ckg2-accent', this.accent);
     this.invalidate();
-},
-
-_setDay(o) {
-    this.day = o;
-    this.tabsEl.querySelectorAll('.ckg2-tab').forEach((b, i) => b.classList.toggle('on', i === o));
-    this.shiftPx = 0; this.travelMs = -1;
-    this._build();
-    if (o === 0) this.snapToNow(true);
 },
 
 // rows from guide.json: [🔴 live games (today only)] → ★ Favorites → sections —
@@ -281,7 +287,7 @@ _build(keepRowIndex) {
         // a refresh across the half hour keeps showing the same hours, it used to jump ahead by 30 minutes
         if (was && was < this.dayStart && this.shiftPx > 0) this.shiftPx = Math.max(0, this.shiftPx - Math.round((this.dayStart - was) / 60e3 * this.pxPerMin)); }
     else { const dt = new Date(now + this.day * DAY); dt.setHours(6, 0, 0, 0); this.dayStart = dt.getTime(); }
-    this.winEnd = this.dayStart + 24 * 3600e3;
+    this.winEnd = this.dayStart + 72 * 3600e3;   // three days straight through, like the TV app: no day buttons
     this.timelinePx = Math.round((this.winEnd - this.dayStart) / 60e3) * this.pxPerMin;
 
     const favs = new Set(d.favs || []);
@@ -292,6 +298,14 @@ _build(keepRowIndex) {
             .map(p => ({ s: +p.s, e: +p.e, t: p.t || '' })),
     });
     const rows = [];
+    // WATCHING NOW (same as Android): what is playing is always the first row, also when it isn't in this lineup (Local, 24/7, an event)
+    const w = (this.opts || {}).watching;
+    if (w && w.id) {
+        const id = String(w.id).replace(/^cklive:/, '');
+        const c = [...d.channels, ...(d.favChannels || []), ...(this.extra || [])].find(x => String(x.id) === id);
+        rows.push({ header: 'Watching now' }, { ch: c ? chOf(c) : { id, name: cleanName(w.name) || id, logo: w.logo || '', fav: favs.has(id),
+            progs: [{ s: this.dayStart, e: this.winEnd, t: 'On now' }] } });
+    }
     // ★ Favorites lead, above the live games, like the TV app (AJ Dec 30)
     const favCh = d.channels.filter(c => favs.has(c.id));
     if (favCh.length) {
@@ -308,7 +322,8 @@ _build(keepRowIndex) {
         // a game in progress shows its score in the cell that is on right now
         const withScore = (ch, g) => {
             const sl = o2.scoreOf ? o2.scoreOf(g) : '';
-            if (sl) ch.progs = ch.progs.map(p => (p.s <= nowMs && p.e > nowMs) ? { ...p, t: '🔴 ' + sl } : p);
+            const lg = (g.tm || []).length === 2 ? g.tm.map(t => t.logo || '') : null;
+            if (sl) ch.progs = ch.progs.map(p => (p.s <= nowMs && p.e > nowMs) ? { ...p, t: '🔴 ' + sl, lg } : p);
             return ch;
         };
         for (const sp of (this.games.sports || [])) {
@@ -326,7 +341,7 @@ _build(keepRowIndex) {
                 rows.push(...sec);
             }
         }
-        if (mine.length) rows.unshift({ header: '⭐ YOUR TEAMS — LIVE' }, ...mine);
+        if (mine.length) rows.splice(w && w.id ? 2 : 0, 0, { header: '⭐ YOUR TEAMS — LIVE' }, ...mine);
     }
     // every section ONCE, in the TV app's order (the server sends a mainstream block and then
     // the full lineup, so Sports/News/Movies… used to show up twice). Upcoming leads; the two
@@ -348,11 +363,13 @@ _build(keepRowIndex) {
             seenUp.add(cid + s0); n++;
             const e0 = +g.e > s0 ? +g.e : s0 + 3 * 3600e3;
             const progs = [];
-            const tm = g.tm || [], nm = t => t.f || t.n || t.a, who = tm.length === 2 ? `${nm(tm[0])} vs ${nm(tm[1])}` : (g.t || '');
+            // Upcoming rows (AJ Dec 30): the channel column is the real channel, the block says when + the teams by full name
+            const tm = g.tm || [], nm = t => t.f || t.n || t.a, who = tm.length === 2 ? `${nm(tm[0])} – ${nm(tm[1])}` : (g.t || '');
+            const lg = tm.length === 2 ? tm.map(t => t.logo || '') : null;
             const dd = Math.round((new Date(new Date(s0).toDateString()) - new Date(new Date(now).toDateString())) / 864e5);
             const whenL = (dd <= 0 ? 'Today' : dd === 1 ? 'Tomorrow' : new Date(s0).toLocaleDateString('en-US', { weekday: 'short' })) + ' ' + new Date(s0).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-            if (s0 > this.dayStart) progs.push({ s: this.dayStart, e: s0, t: `📅 ${whenL} · ${who}` });
-            if (s0 < this.winEnd) progs.push({ s: s0, e: e0, t: g.t || '' });
+            if (s0 > this.dayStart) progs.push({ s: this.dayStart, e: s0, t: `📅 ${whenL} · ${who}`, lg });
+            if (s0 < this.winEnd) progs.push({ s: s0, e: e0, t: who.replace(' – ', ' vs ') });
             put('Upcoming', { ch: { id: cid, name: cleanName(g.ch || '') || g.t, logo: g.logo || '', fav: false, progs } });
         }
     }
@@ -385,7 +402,14 @@ _submit(rows, keepRowIndex) {
     // keepRowIndex (AJ Nov 15 "it brings my cursor all the way up there with it"): a ★
     // toggle moves the CHANNEL into Favorites but the PERSON stays on the row where they
     // were — id-tracking (default) is for refreshes, where following the channel is right.
-    const keep = keepRowIndex ? null : this.cursorChannel;
+    const keep = keepRowIndex ? null : this.cursorChannel, keepSec = keep != null ? this._secOf(this.curRow) : null;
+    // what is on screen stays on screen: a score update used to pull the page back to the highlighted row, often the top
+    let anchor = null;
+    if (!keepRowIndex && this.rows.length && this.scrollY > 0) {
+        let a = 0; while (a < this.rows.length - 1 && this.rowY[a + 1] <= this.scrollY) a++;
+        const list = []; for (let k = a; k < this.rows.length && list.length < 12; k++) if (this.rows[k].ch) list.push({ id: this.rows[k].ch.id, sec: this._secOf(k), off: this.rowY[k] - this.scrollY });
+        anchor = list;
+    }
     this.favFlips.clear();
     this.rows = rows;
     this.redRow = new Array(rows.length);
@@ -400,7 +424,9 @@ _submit(rows, keepRowIndex) {
     this.contentH = this.rowY[rows.length];
     this._jumpBuild();
     if (keep != null) {
-        const idx = rows.findIndex(r => r.ch && r.ch.id === keep);
+        // a channel can have two rows (Watching now, and its own place): stay in the one the cursor is in
+        let idx = rows.findIndex((r, i) => r.ch && r.ch.id === keep && this._secOf(i) === keepSec);
+        if (idx < 0) idx = rows.findIndex(r => r.ch && r.ch.id === keep);
         if (idx >= 0) this.curRow = idx;
     }
     if (keepRowIndex) {
@@ -419,8 +445,13 @@ _submit(rows, keepRowIndex) {
         this.curRow = Math.max(0, rows.findIndex(r => r.ch));
         this.inChannelCol = true;
     }
+    for (const a of anchor || []) {
+        const k = rows.findIndex((r, i) => r.ch && r.ch.id === a.id && this._secOf(i) === a.sec);
+        if (k >= 0) { this.scrollY = Math.max(0, this.rowY[k] - a.off); break; }
+    }
     this.scrollY = Math.min(this.scrollY, Math.max(0, this.contentH - this._viewH()));
-    this._ensureRowVisible(); this._notifyCursor(); this.invalidate();
+    if (keepRowIndex) this._ensureRowVisible();
+    this._notifyCursor(); this.invalidate();
 },
 
 _jumpBuild() {
@@ -442,7 +473,7 @@ _jumpBuild() {
         b.onclick = () => this.jumpTo(i);
         el.appendChild(b);
     });
-    el.scrollTop = top;
+    el.scrollTop = top; this._more();
 },
 jumpTo(i) {
     if (!(i >= 0 && i < this.rows.length)) return;
@@ -525,7 +556,8 @@ _tip(hit, text) {
 },
 
 _toggleFav(c) {
-    if (this.opts.canFavorite && !this.opts.canFavorite()) return;   // Live TV not in the plan: no star changes
+    // Live TV not in the plan (the guide is look-only): no star changes, the host shows the plan banner (AJ Dec 31)
+    if (this.opts.canFavorite && !this.opts.canFavorite()) return;
     const on = !this.favOf(c);
     if (this.favFlips.has(c.id)) this.favFlips.delete(c.id); else this.favFlips.add(c.id);
     try { this.opts.onFavorite && this.opts.onFavorite(c.id, on); } catch {}
@@ -548,6 +580,15 @@ _tune(c, p) {
 // ---------- geometry (straight port) ----------
 _cvW() { return this.cv.clientWidth; },
 _viewH() { return Math.max(1, this.cv.clientHeight - this.rulerH); },
+_restorePlace() {
+    const w = this._place; if (!w) return; this._place = null;
+    const i = this.rows.findIndex((r, k) => r.ch && r.ch.id === w.id && (w.sec == null || this._secOf(k) === w.sec));
+    if (i < 0) return;
+    this.curRow = i; this.cursorChannel = w.id; this.inChannelCol = true;
+    this.scrollY = Math.max(0, Math.min(this.rowY[i] - w.off, Math.max(0, this.contentH - this._viewH())));
+    this._notifyCursor(); this.invalidate();
+},
+_secOf(k) { for (; k >= 0; k--) if (this.rows[k] && this.rows[k].header != null) return this.rows[k].header; return null; },
 maxShift() { return Math.max(0, this.timelinePx - (this._cvW() - this.chColW)); },
 viewLeftMs() { return this.dayStart + Math.round(this.shiftPx / this.pxPerMin) * 60e3; },
 xOfTime(t) { return this.chColW + ((t - this.dayStart) / 60e3) * this.pxPerMin - this.shiftPx; },
@@ -576,6 +617,7 @@ nextChannelRow(from, dir) {
 },
 
 moveRow(target) {
+    this.hover = null;   // the keys lead now, not the resting mouse
     this.curRow = target;
     const c = this.rows[target] && this.rows[target].ch;
     this.cursorChannel = c ? c.id : null;
@@ -615,6 +657,20 @@ _keepUp() {
     this.snapToNow(true);
 },
 
+// one screen of time earlier / later, gliding there
+_slide(dir) {
+    const lane = Math.max(120, this._cvW() - this.chColW), step = Math.max(30, Math.floor(lane * 0.8 / (30 * this.pxPerMin)) * 30) * this.pxPerMin;
+    const from = this.shiftPx, to = Math.max(0, Math.min(from + dir * step, this.maxShift())), t0 = performance.now(), id = this._slideId = (this._slideId || 0) + 1;
+    this._touchedAt = Date.now();
+    const go = (t) => {
+        if (!this.alive || id !== this._slideId) return;
+        const k = Math.min(1, (t - t0) / 260), e = 1 - Math.pow(1 - k, 3);
+        this.shiftPx = Math.round(from + (to - from) * e); this.invalidate();
+        if (k < 1) requestAnimationFrame(go);
+    };
+    requestAnimationFrame(go);
+},
+
 // jump time to now + cursor to the airing entry (the TV "BACK while scrolled away" snap)
 snapToNow(force) {
     const nowX = this.xOfTime(Date.now()) + this.shiftPx - this.chColW;
@@ -641,6 +697,16 @@ _bind() {
 
     this._onKey = (e) => this._key(e);
     r.addEventListener('keydown', this._onKey);
+    // the page's own guide listens without being clicked first (arrows did nothing until then)
+    this._onPageKey = (e) => {
+        if (!this.opts.pageKeys || e.defaultPrevented || !this.root.offsetParent) return;
+        const a = document.activeElement, arrow = /^Arrow/.test(e.key);
+        if (document.querySelector('#web-player, #lv-multiview, .ck-ask, #prof-ov, #ck-sheet')) return;
+        if (a && a !== document.body && !(arrow && a.tagName === 'BUTTON' && !a.closest('.ckg2-jump'))) return;
+        this._key(e);
+        if (e.defaultPrevented) try { r.focus({ preventScroll: true }); } catch {}
+    };
+    document.addEventListener('keydown', this._onPageKey);
 
     // wheel pans both axes (trackpad deltaX = time travel; shift+wheel = time on a mouse)
     this._onWheel = (e) => {
@@ -650,6 +716,8 @@ _bind() {
         if (e.shiftKey && !dx) { dx = dy; dy = 0; }
         this.shiftPx = Math.max(0, Math.min(this.shiftPx + Math.round(dx), this.maxShift()));
         this.scrollY = Math.max(0, Math.min(this.scrollY + Math.round(dy), Math.max(0, this.contentH - this._viewH())));
+        this._slideId = (this._slideId || 0) + 1;
+        this._hover(e);   // the highlight goes to what is under the mouse now
         this.invalidate();
     };
     cv.addEventListener('wheel', this._onWheel, { passive: false });
@@ -716,7 +784,8 @@ _resize() {
     this._dpr = dpr;
     this.shiftPx = Math.max(0, Math.min(this.shiftPx, this.maxShift()));
     this.scrollY = Math.max(0, Math.min(this.scrollY, Math.max(0, this.contentH - this._viewH())));
-    this.invalidate();
+    this._more();
+    this._draw();   // right away: a resized canvas is empty until drawn, the whole guide blinked when the menu slid open
 },
 
 // canvas-local coords of a pointer event → {row, entry, inCh} | null (header/gap/ruler)
@@ -764,7 +833,9 @@ _hover(e) {
     this.hover = hit && { row: hit.row, entry: hit.entry, inCh: hit.inCh };
     const same = (!prev && !this.hover) || (prev && this.hover &&
         prev.row === this.hover.row && prev.entry === this.hover.entry && prev.inCh === this.hover.inCh);
-    if (!same) { this._notifyCursor(); this.invalidate(); }
+    // THE highlight follows the mouse: the arrow keys go on from there, and Enter plays what is lit
+    if (hit && (!same || this.curRow !== hit.row || this.inChannelCol !== hit.inCh || (!hit.inCh && this.curEntry !== hit.entry))) this._applyHit(hit);
+    else if (!same) { this._notifyCursor(); this.invalidate(); }
     this.cv.style.cursor = hit ? 'pointer' : 'default';
 },
 
@@ -772,6 +843,11 @@ _key(e) {
     if (e.altKey || e.metaKey || e.ctrlKey) return;
     const K = e.key;
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
+    // scrolled away from the lit row: the arrows start from what is on screen instead of jumping back
+    if (/^Arrow/.test(K) && this.rows.length && (this.rowY[this.curRow + 1] <= this.scrollY || this.rowY[this.curRow] >= this.scrollY + this._viewH())) {
+        handled(); let k = 0; while (k < this.rows.length && this.rowY[k] < this.scrollY) k++;
+        const n = this.nextChannelRow(k - 1, 1); if (n >= 0) this.moveRow(n); return;
+    }
     if (K === 'ArrowUp' || K === 'ArrowDown') {
         handled();
         const nxt = this.nextChannelRow(this.curRow, K === 'ArrowUp' ? -1 : 1);
@@ -787,6 +863,7 @@ _key(e) {
         if (t !== this.curRow) this.moveRow(t);
         return;
     }
+    if (/^Arrow(Left|Right)$/.test(K)) this.hover = null;
     const c = this.rows[this.curRow] && this.rows[this.curRow].ch;
     if (K === 'ArrowLeft') {
         handled();
@@ -816,7 +893,7 @@ _key(e) {
         return;
     }
     if (K === 'f' || K === 'F') { handled(); if (c) this._toggleFav(c); return; }
-    if (K === 'Home') { handled(); if (this.day !== 0) this._setDay(0); this.snapToNow(true); return; }
+    if (K === 'Home') { handled(); this.snapToNow(true); return; }
 },
 
 // ---------- detail card (the TV's onCursor → dcTitle/dcDesc block) ----------
@@ -835,9 +912,9 @@ _notifyCursor(clockOnly) {
     if (k === this._detKey) return;
     this._detKey = k;
     if (c.logo) { this.det.logo.src = c.logo; this.det.logo.style.display = ''; }
-    else this.det.logo.style.display = 'none';
+    else { this.det.logo.removeAttribute('src'); this.det.logo.style.display = ''; }   // keeps its place, so the words don't jump sideways
     this.det.nm.textContent = c.name + (p ? `   ${fmtT(p.s)} – ${fmtT(p.e)}` : '');
-    this.det.title.textContent = p ? p.t : 'Live programming';
+    this.det.title.textContent = p ? String(p.t).replace(/^(🔴|📅)\s*/u, '') : 'Live programming';
     this.det.desc.textContent = '';
     // description via epgdesc.json, debounced + per-channel cached like the TV
     clearTimeout(this._descTimer);
@@ -860,6 +937,23 @@ _notifyCursor(clockOnly) {
     }
 },
 
+_fit(ctx, im, x, y, bw, bh) {
+    const w = im.naturalWidth || bw, h = im.naturalHeight || bh, k = Math.min(bw / w, bh / h);
+    try { ctx.drawImage(im, x + (bw - w * k) / 2, y + (bh - h * k) / 2, w * k, h * k); } catch {}
+},
+// a team's logo by address (small version of it)
+_teamImg(u) {
+    if (!u) return null;
+    this.teamImgs = this.teamImgs || new Map();
+    let im = this.teamImgs.get(u);
+    if (!im) {
+        im = new Image(); this.teamImgs.set(u, im);
+        im.onload = () => { im._ok = true; if (this.alive) this.invalidate(); }; im.onerror = () => {};
+        im.src = u.includes('a.espncdn.com/i/') ? 'https://a.espncdn.com/combiner/i?img=' + u.split('a.espncdn.com')[1] + '&w=96&h=96' : u;
+    }
+    return im._ok ? im : null;
+},
+
 // ---------- logos (async decode → cache → invalidate) ----------
 _logoFor(c) {
     if (this.logos.has(c.id)) { const im = this.logos.get(c.id); return (im && im._ok) ? im : null; }
@@ -871,7 +965,7 @@ _logoFor(c) {
     }
     const im = new Image();
     im.onload = () => { im._ok = true; if (this.alive) this.invalidate(); };
-    im.onerror = () => {};   // stays null-ish → titled cell, never a broken-logo hole
+    im.onerror = () => { im._bad = true; if (this.alive) this.invalidate(); };   // → the channel's letters instead
     im.src = c.logo;
     this.logos.set(c.id, im);
     return null;
@@ -888,6 +982,7 @@ _draw() {
     const ctx = this.ctx, dpr = this._dpr || 1;
     const w = this.cv.clientWidth, h = this.cv.clientHeight;
     if (!w || !h) return;
+    if (this.navL) { const off = this.shiftPx > Math.max(0, (Date.now() - this.dayStart) / 60e3 * this.pxPerMin); this.navL.hidden = this.navN.hidden = !off; this.navR.hidden = this.shiftPx >= this.maxShift(); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = BG; ctx.fillRect(0, 0, w, h);
     ctx.textBaseline = 'alphabetic';
@@ -952,15 +1047,20 @@ _draw() {
         ctx.fillStyle = faved ? STAR_ON : '#3A3550';
         ctx.font = `400 13px ${FONTS}`;
         ctx.fillText('★', 7, y0 + this.rowH / 2 + 5);
-        let tx = 26;
+        // the logo in its own shape (it used to be squeezed into a square), or the channel's letters when its picture won't load
+        const bw = this.chColW > 150 ? 40 : 32, bh = 28, tx = 24;
         const bm = this._logoFor(c);
-        if (bm) {
-            const ls = 24;
-            try { ctx.drawImage(bm, tx, y0 + (this.rowH - ls) / 2, ls, ls); } catch {}
+        if (bm) this._fit(ctx, bm, tx, y0 + (this.rowH - bh) / 2, bw, bh);
+        else if (this.logos.get(c.id) !== null || !c.logo) {
+            const im = this.logos.get(c.id);
+            if (!c.logo || (im && im._bad)) {
+                this._rr(ctx, tx + (bw - 32) / 2, y0 + (this.rowH - 24) / 2, 32, 24, 5); ctx.fillStyle = '#2C2649'; ctx.fill();
+                ctx.fillStyle = '#C9C2F2'; ctx.font = `700 10px ${FONTS}`; ctx.textAlign = 'center';
+                ctx.fillText(initials(c.name), tx + bw / 2, y0 + this.rowH / 2 + 4); ctx.textAlign = 'left';
+            }
         }
-        if (c.logo) tx += 30;
         ctx.fillStyle = FG; ctx.font = `400 12px ${FONTS}`;
-        ctx.fillText(ellipsize(ctx, c.name, this.chColW - tx - 6), tx, y0 + this.rowH / 2 + 4);
+        ctx.fillText(ellipsize(ctx, c.name, this.chColW - tx - bw - 12), tx + bw + 7, y0 + this.rowH / 2 + 4);
         // programme cells
         ctx.save();
         ctx.beginPath(); ctx.rect(this.chColW, this.rulerH, w - this.chColW, h - this.rulerH); ctx.clip();
@@ -983,7 +1083,7 @@ _draw() {
                         : (p.e > now && p.e - now <= 60 * 60e3 && String(p.t).startsWith('📅 ')) ? '📅 Starts in ' + Math.ceil((p.e - now) / 60e3) + ' min · ' + String(p.t).slice(3).replace(/^.*? · /, '') : p.t, p.s,
                     p.s <= now && p.e > now, p.e <= now,
                     focusRow && !this.inChannelCol && pi === this.curEntry, hovEntry === pi,
-                    true, red, cellLive, cellLiveRed, cellFocus, focusStroke);
+                    true, red, cellLive, cellLiveRed, cellFocus, focusStroke, p.lg);
             }
         }
         ctx.restore();
@@ -994,8 +1094,8 @@ _draw() {
     // ── now line across the grid (today only — other days have no "now") ──
     const nowX = this.xOfTime(now);
     if (nowX >= this.chColW && nowX <= w && now >= this.dayStart && now <= this.winEnd) {
-        ctx.fillStyle = NOW_LINE;
-        ctx.fillRect(nowX, this.rulerH, 2, h - this.rulerH);
+        ctx.fillStyle = NOW_LINE; ctx.fillRect(nowX, this.rulerH - 8, 2, 8);
+        ctx.globalAlpha = .35; ctx.fillRect(nowX, this.rulerH, 2, h - this.rulerH); ctx.globalAlpha = 1;   // see-through: it ran straight through names and scores
     }
 },
 
@@ -1006,7 +1106,7 @@ _rr(ctx, x, y, w, h, r) {
 },
 
 _cell(ctx, x0, x1, y0, title, startMs, live, past, focused, hovered, showTime, red,
-      cellLive, cellLiveRed, cellFocus, focusStroke) {
+      cellLive, cellLiveRed, cellFocus, focusStroke, lg) {
     const l = x0 + 1, rt = x1 - 1;
     if (rt - l < 3) return;
     this._rr(ctx, l, y0, rt - l, this.rowH, 6);
@@ -1022,12 +1122,44 @@ _cell(ctx, x0, x1, y0, title, startMs, live, past, focused, hovered, showTime, r
     if (avail < 30) return;
     ctx.fillStyle = (focused || live) ? FG : past ? PAST_TXT : DIM;
     ctx.font = `700 12px ${FONTS}`;
-    const soon = String(title).startsWith('📅 ');
-    ctx.fillText(ellipsize(ctx, soon ? String(title).slice(3) : title, avail), textL, y0 + 21);
-    if (showTime && !soon) {
+    // a game: a LIVE / HALFTIME / BREAK / FINAL tag, then each team's logo beside its own score; one that hasn't started
+    // gets its time as a tag. Same as the TV app's guide.
+    let t = title, x = textL, room = avail, line2 = fmtT(startMs), pill = '', pc = RED, ptc = '#fff';
+    const soon = t.startsWith('📅 ');
+    if (soon) {
+        t = t.slice(3); line2 = '';
+        const k = t.indexOf(' · '); if (k > 0) { pill = t.slice(0, k); t = t.slice(k + 3); pc = /^Starts in/.test(pill) ? this.accent : '#2C2649'; if (pc !== this.accent) ptc = '#C9C2F2'; }
+    } else if (t.startsWith('🔴 ')) {
+        t = t.slice(3);
+        if (/half ?time|half$/i.test(t)) { pill = 'HALFTIME'; pc = '#F5B83D'; ptc = '#1B1400'; }
+        else if (/end of|intermission|delay/i.test(t)) { pill = 'BREAK'; pc = '#F5B83D'; ptc = '#1B1400'; }
+        else if (/final/i.test(t)) { pill = 'FINAL'; pc = '#3A3557'; } else pill = 'LIVE';
+    }
+    const W = (s) => ctx.measureText(s).width;
+    if (pill) {
+        ctx.font = `700 10px ${FONTS}`; const pw = W(pill) + 12;
+        ctx.font = `700 12px ${FONTS}`;
+        const dot = soon ? -1 : t.indexOf(' · ');
+        if (dot > 0 && W(t) > room - pw - 6 - (lg ? 50 : 0)) { const ck = t.slice(dot + 3); if (!/^(final|halftime)$/i.test(ck)) line2 = ck; t = t.slice(0, dot); }
+        if (room - pw - 6 >= (soon ? 30 : Math.min(W(t), 90))) {
+            this._rr(ctx, x, y0 + 9, pw, 16, 8); ctx.fillStyle = pc; ctx.fill();
+            ctx.fillStyle = ptc; ctx.font = `700 10px ${FONTS}`; ctx.fillText(pill, x + 6, y0 + 20.5);
+            x += pw + 6; room -= pw + 6;
+        }
+        ctx.fillStyle = FG; ctx.font = `700 12px ${FONTS}`;
+    }
+    const cut = lg ? t.indexOf(' – ') : -1;
+    if (cut > 0 && room > W(t) + 54) {
+        [[lg[0], t.slice(0, cut) + (soon ? '  vs' : ' –')], [lg[1], t.slice(cut + 3)]].forEach(([u, s]) => {
+            const im = this._teamImg(u);
+            if (im) { this._fit(ctx, im, x, y0 + 7, 20, 20); x += 24; room -= 24; }
+            ctx.fillText(ellipsize(ctx, s, room), x, y0 + 21); const w2 = W(s) + 7; x += w2; room -= w2;
+        });
+    } else ctx.fillText(ellipsize(ctx, t, room), x, y0 + 21);
+    if (showTime && title !== 'On all day') {
         ctx.fillStyle = past ? PAST_TXT : TIME_TXT;
         ctx.font = `400 10px ${FONTS}`;
-        ctx.fillText(fmtT(startMs), textL, y0 + 38);
+        ctx.fillText(ellipsize(ctx, line2, avail), textL, y0 + 38);
     }
 },
 
@@ -1035,6 +1167,8 @@ unmount() {
     this._popClose();
     if (!this.alive) return;
     this.alive = false;
+    { const r0 = this.rows[this.curRow]; if (r0 && r0.ch && this.day === 0)
+        PLACE.set(this.root, { at: Date.now(), key: this.opts.placeKey || '', id: r0.ch.id, sec: this._secOf(this.curRow), off: this.rowY[this.curRow] - this.scrollY, games: this.games, extra: this.extra }); }
     clearInterval(this._tick); clearTimeout(this._retry); clearTimeout(this._descTimer);
     if (this._raf) cancelAnimationFrame(this._raf);
     try { this._ro && this._ro.disconnect(); } catch {}
@@ -1047,6 +1181,7 @@ unmount() {
     cv.removeEventListener('pointerleave', this._onLeave);
     cv.removeEventListener('contextmenu', this._onCtx);
     r.removeEventListener('keydown', this._onKey);
+    document.removeEventListener('keydown', this._onPageKey);
     this.logos.clear();
     r.classList.remove('ckg2');
     r.innerHTML = '';
@@ -1061,6 +1196,7 @@ window.CKGuide2 = {
         el.__ckg2 = g;
         return g;
     },
+    initials,
     unmount(el) { if (el && el.__ckg2) el.__ckg2.unmount(); },
 };
 })();

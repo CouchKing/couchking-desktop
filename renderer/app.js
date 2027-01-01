@@ -20,9 +20,6 @@ const hasService = () => !S.guest && S.addons.length > 0;
 // PLAN MESSAGES (AJ Dec 30): only for people who had a plan. It ran out, or it doesn't include this = say so and where
 // to subscribe, with the email it has to be. Never had one, or access was taken away = the plain app, none of this.
 const planOver = () => !S.guest && !!S.access?.expires && S.access.daysLeft < 0;
-// Play shows before the streams are in ONLY when the thing is known to be out and the plan can play it (AJ Dec 31)
-const knownOut = (r) => !!r && !/^2099/.test(r) && new Date(r) <= new Date();
-const earlyPlayOk = () => { try { return !planOver(); } catch { return true; } };
 const JOIN = 'couchking.app/join';
 const PLAN = {   // title, what to do, before the link, button
     over: ['Your subscription ended', 'Subscribe to keep watching.', 'Subscribe at', 'Subscribe'],
@@ -40,8 +37,6 @@ function planCard(kind, onClose) {
     else { em.textContent = 'Use the same email '; const x = document.createElement('span'); x.textContent = S.email; em.appendChild(x); }
     const a = document.createElement('a'); a.className = 'go'; a.textContent = go; a.target = '_blank'; a.rel = 'noopener';
     a.href = el.querySelector('.at a').href = joinHref();
-    // desktop: the system browser, not a new app window (ck.openExternal; on the web it is window.open)
-    for (const x of [a, el.querySelector('.at a')]) x.onclick = (ev) => { ev.preventDefault(); ck.openExternal(joinHref()); };
     const bt = el.querySelector('.bt');
     if (onClose) { const ok = document.createElement('button'); ok.textContent = kind === 'many' ? 'OK' : 'Not now'; ok.onclick = onClose; bt.append(...(kind === 'many' ? [ok, a] : [a, ok])); if (kind === 'many') { ok.className = 'go'; a.className = ''; } }
     else bt.append(a);
@@ -60,8 +55,10 @@ function planBanner(kind) {
 const planOf = (list) => list?.[0]?.ckExpired ? 'over' : list?.[0]?.ckUpsell ? 'stream' : null;
 
 const $ = (id) => document.getElementById(id);
+let jNetFails = 0;   // requests that got no answer at all (offline, blocked, timed out): lets a page tell "nothing to show" from "couldn't load"
 const j = async (url, opts = {}) => {
     const r = await ck.http({ url, ...opts });
+    if (r && !r.ok && !r.status) jNetFails++;
     try { return JSON.parse(r.text); } catch { return null; }
 };
 // Streaming-vs-linear air offset (Nov 21, Yellowjackets): Cinemeta/TMDB carry the LINEAR
@@ -70,6 +67,16 @@ const j = async (url, opts = {}) => {
 // episode's released stamp ONCE at meta load so the picker dates, aired checks, "not aired"
 // tags and new-episode badges all read the real drop. No-op (h=0) for everything else.
 const _airOff = {};
+// the server gives an episode nobody has a date for yet the year 2099, so nothing counts it as out: never show that date
+const noDate = (r) => /^2099/.test(r || '');
+// Play shows before the streams are in ONLY when the thing is known to be out and the plan can play it; otherwise the
+// answer (not out yet / not in your plan / nothing yet) shows by itself, with no Play flashing first (AJ Dec 31)
+const knownOut = (r) => !!r && !noDate(r) && new Date(r) <= new Date();
+const earlyPlayOk = () => { try { return !planOver(); } catch { return true; } };
+/** A movie's release date ("Dec 4, 2026") for its page; shows keep their years. */
+const relDay = (m) => { const d = String(m.released || '').slice(0, 10); if (m.type !== 'movie' || !/^\d{4}-\d\d-\d\d$/.test(d) || noDate(d)) return ''; return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }); };
+const airDay = (r) => { const d = (r || '').slice(0, 10); if (noDate(r)) return 'No date yet';   // written like the date on a film
+    return /^\d{4}-\d\d-\d\d$/.test(d) ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : d; };
 const airShift = async (meta) => {
     try {
         const id = String(meta?.id || '').split(':')[0];
@@ -78,7 +85,7 @@ const airShift = async (meta) => {
         if (!(id in _airOff)) _airOff[id] = (await j(`${SERVICE}/airoffset/${id}`))?.h || 0;
         const h = _airOff[id];
         if (h) meta.videos.forEach(v => {
-            if (v.released) try { v.released = new Date(+new Date(v.released) + h * 3600e3).toISOString(); } catch {}
+            if (v.released && !noDate(v.released)) try { v.released = new Date(+new Date(v.released) + h * 3600e3).toISOString(); } catch {}
         });
     } catch {}
     return meta;
@@ -125,7 +132,7 @@ function ckAsk(title, line, positive = 'OK', danger = false) {
         btns.appendChild(no); btns.appendChild(ok); card.appendChild(btns);
         wrap.appendChild(card); wrap.onclick = (e) => { if (e.target === wrap) done(false); };
         document.addEventListener('keydown', esc, true);
-        document.body.appendChild(wrap); ok.focus();
+        document.body.appendChild(wrap); (danger ? no : ok).focus();   // Enter never deletes by itself
     });
 }
 
@@ -145,6 +152,7 @@ async function forgotPassword() {
     $('auth-error').textContent = '';
     const email = ($('auth-email').value.trim() || prompt('Your account email:') || '').trim().toLowerCase();
     if (!email) return;
+    if (!/^\S+@\S+\.\S+$/.test(email)) { $('auth-error').textContent = 'Enter a valid email'; $('auth-email').focus(); return; }
     $('auth-email').value = email;
     const rq = await j(`${SERVICE}/tvapp/reset-request`, { method: 'POST', body: { email } });
     if (rq?.ok === false) { $('auth-error').textContent = rq.error || 'Couldn’t send the code'; return; }
@@ -239,7 +247,8 @@ async function bootstrap() {
     // assigned addon auto-install (same as the store app) + full account state
     const acc = await j(`${SERVICE}/tvapp/access?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}`);
     S.access = acc && acc.allowed !== undefined ? { expires: acc.expires || '', daysLeft: acc.daysLeft, devices: acc.devices || 0, own: acc.own } : null;
-    S.state = await acctJ(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&dev=${encodeURIComponent(ckDev())}`) || {};
+    S.state = await acctJ(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&dev=${encodeURIComponent(ckDev())}`) || null;
+    const gotState = !!S.state; S.state = S.state || {};
     S.addons = S.state.addons || [];
     if (!S.addons.length && acc?.allowed && acc.addon) S.addons = [{ url: acc.addon, name: 'CouchKing' }];
     if (acc?.allowed === false && planOver()) S.addons = [];   // access taken away: the plain app (the account keeps its list)
@@ -267,10 +276,14 @@ async function bootstrap() {
     $('prof-name').textContent = S.user;
     paintAvatar($('prof-avatar'), prof);
     applyAccountPrefs();
+    try { lateSpot(); } catch {}
     lastSyncSig = syncSig();
     show('main'); home();
     livetvDetect();
     landingNav();   // open on the user's chosen tab (Home / Live TV / Library)
+    // a new browser and more than one person on the account: ask, never quietly watch as the first one
+    // (a brand-new account has nobody yet: it starts with making one, like the apps)
+    if (gotState && (profs.length > 1 ? !profs.some(p => p.id === savedPid) : !profs.length)) try { profileManager(); } catch {}
 }
 
 // LIVE TV exists only when the installed addon's manifest carries a type:'tv' catalog —
@@ -311,7 +324,8 @@ const _lvTune = async (id) => {   // id = full meta id (cklive:espn) → [{url, 
     const s = await j(S.liveCat.base + `/stream/tv/${encodeURIComponent(id)}.json`);
     const no = (s?.streams || []).find(x => !x.url && x.externalUrl && /CouchKing Live/.test(x.name || ''));   // the server's "not in your plan" answer
     if (no) return lvNoPlay(no.title);
-    return (s?.streams || []).map(x => ({ url: x.url, ts: x.ckTs === 1 })).filter(x => x.url);
+    return (s?.streams || []).filter(x => x.url)
+        .map(x => ({ url: x.url + (x.url.includes('?') ? '&' : '?') + (/[?&]d=/.test(x.url) ? '' : 'd=' + ckDev()) + (S.pid ? '&p=' + encodeURIComponent(S.pid) : ''), ts: x.ckTs === 1 }));   // whose "Recently watched" it goes in
 };
 // Top BANNER (AJ Sep 18: "banner across all things when the device limit is reached") — red
 // bar pinned to the top of the window, auto-clears after 8s, click to dismiss. Same treatment
@@ -443,7 +457,8 @@ async function _lvPlayCh(id, name, guideList, busyEl, adoptMedia) {
                        },
                        // back from the player: repaint so the red now-line + current blocks
                        // reflect NOW, not tune time (AJ Sep 24)
-                       onClose: () => { if (page === 'livetv') livetvPage(); } });
+                       onClose: async () => { if (page !== 'livetv') return;
+                           const sc = $('content'), y = sc.scrollTop; await livetvPage(); if (page === 'livetv') sc.scrollTop = y; } });
     } finally { busyEl?.classList.remove('busy'); }
 }
 // ---- MULTIVIEW (AJ Nov 27, WEB only): up to 4 live channels at once in a 2x2 grid.
@@ -672,7 +687,7 @@ async function lvMultiview(seedId, seedName, seedLogo, opts) {
                 el.onclick = () => { closePick(); tune(i, r.id, r.name, r.logo); };
                 list.appendChild(el);
             }
-            if (!shown) list.innerHTML = '<div class="lv-loading">No channels match.</div>';
+            if (!shown) list.innerHTML = '<div class="lv-loading lv-none">No channels match.</div>';
         };
         paintList('');
         inp.oninput = () => { clearTimeout(inp._t); inp._t = setTimeout(() => paintList(inp.value.trim()), 150); };
@@ -849,7 +864,18 @@ function _lvGuideFetch() {   // one server round-trip at a time; lands in memory
     })();
     return _lvGuideInflight;
 }
-async function lvGuideData() {   // one fetch per region per minute, shared by guide + section chips
+// "NHL: CALGARY FLAMES": the provider's picture is an http address a secure page won't load → the team's own logo
+let _lvTeamLg = null;
+async function lvTeamLogos(d) {
+    if (!d?.channels?.some(c => /^http:/.test(c.logo || ''))) return;
+    if (!_lvTeamLg) {
+        _lvTeamLg = new Map();
+        try { for (const l of (await j(`${SERVICE}/live/${S.subKey || 'x'}/teams.json`))?.leagues || []) for (const t of l.teams || []) if (t.logo) _lvTeamLg.set(String(t.f).toLowerCase(), t.logo); } catch {}
+    }
+    for (const c of [...d.channels, ...(d.favChannels || [])]) if (/^http:/.test(c.logo || '')) c.logo = _lvTeamLg.get(lvChName(c.name).toLowerCase().trim()) || '';
+}
+async function lvGuideData() { const d = await _lvGuideData(); try { await lvTeamLogos(d); } catch {} return d; }
+async function _lvGuideData() {   // one fetch per region per minute, shared by guide + section chips
     const d = _lvGuideCache.r === lvRegion ? _lvGuideCache.d : null;
     if (d && Date.now() - _lvGuideCache.at <= 55e3) return d;
     if (!d) {   // cold load (reload/new tab): a stored copy < 20h old renders NOW, refresh rides behind
@@ -872,10 +898,12 @@ let _lvRenderGen = 0;   // bumped on every page/guide re-render — orphans stal
 // GuideCanvas, mouse/touch/keyboard. Falls back to the classic DOM guide on ANY failure so
 // the page can never go blank; localStorage ckguidev2='0' opts a browser out entirely.
 const lvReminders = new Set();
+let _lvRemSeq = 0;
 async function lvLoadReminders() {
     if (!S.email || !S.token) return;
+    const seq = _lvRemSeq;
     const d = await j(`${SERVICE}/tvapp/notif-feed?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&pid=${encodeURIComponent(S.pid || '')}`).catch(() => null);
-    if (!d || !Array.isArray(d.games)) return;
+    if (!d || !Array.isArray(d.games) || seq !== _lvRemSeq) return;   // one was set or canceled here meanwhile
     lvReminders.clear(); for (const g of d.games) if (g && g.id) lvReminders.add(g.id);
 }
 async function lvToggleReminder(c, p, redraw) {
@@ -886,12 +914,15 @@ async function lvToggleReminder(c, p, redraw) {
         body: JSON.stringify({ e: S.email, t: S.token, pid: S.pid || 'any', id, title, start: Math.floor(p.s / 1000),
             kind: c.section === 'Upcoming' ? 'game' : 'show', ch: c.name, on }) }).then(x => x.json()).catch(() => null);
     if (!r || !r.ok) return toast("Couldn't update that — try again");
-    if (on) lvReminders.add(id); else lvReminders.delete(id);
+    _lvRemSeq++; if (on) lvReminders.add(id); else lvReminders.delete(id);
     toast(on ? `🔔 Reminder set — your phone gets a heads-up about 10 min before ${title}` : `🔕 Reminder canceled — ${title}`);
     try { redraw && redraw(); } catch {}
 }
+// the bells on the guide that is open: read again, then redrawn (a reminder set on the phone shows up here too)
+const lvShowReminders = () => lvLoadReminders().then(() => { try { $('livetv-grid').__ckg2?.invalidate(); } catch {} }).catch(() => {});
+setInterval(() => { if (page === 'livetv' && !document.hidden && $('livetv-grid').__ckg2 && !document.getElementById('web-player')) lvShowReminders(); }, 30e3);
 async function lvRenderGuide2(grid) {
-    lvLoadReminders().then(() => { try { grid.querySelector('canvas') && window.CKGuide2 && CKGuide2.current && CKGuide2.current.invalidate(); } catch {} });
+    lvShowReminders();
     const gen = ++_lvRenderGen;
     try {
         const d = await lvGuideData();
@@ -901,7 +932,7 @@ async function lvRenderGuide2(grid) {
             setTimeout(() => { if (gen === _lvRenderGen && page === 'livetv' && lvGenre === 'Guide') lvRenderGuide2(grid); }, 3000);
             return;
         }
-        grid.style.height = '78vh';
+        grid.style.height = matchMedia('(min-width:901px)').matches ? 'calc(100dvh - 128px)' : '78vh';   // no title or day buttons any more: the channels get the room
         CKGuide2.mount(grid, {
             data: d,
             // 🔴 sports sections are a per-profile opt-out (TV guideSports parity, AJ Nov 15);
@@ -911,13 +942,14 @@ async function lvRenderGuide2(grid) {
             scoreOf: g => gameScoreLine(g), favTeams: favTeamNames(),
             // Dec 26 (TV 2.0.389 parity): sections once each, Upcoming near the top, Local + 24/7
             // at the very end, a Jump To list with Search first, one Sports switch for all of it
+            placeKey: (S.pid || '') + '|' + (lvRegion || ''),
             jump: true, sports: PREF('guidesports', true),
             // 🔔 hold (touch) / right-click a show, movie or game that hasn't started = reminder
             // — same per-profile store as the apps, so the bell shows on every device and the
             // phone gets the notification ~10 min before (AJ Dec 26)
             reminders: lvReminders, onRemind: (c, p, redraw) => lvToggleReminder(c, p, redraw),
             extraUrl: lvRegion ? '' : `${SERVICE}/live/${S.subKey}/guidex.json${lvQ('?')}`,
-            onSearch: () => { const i = document.getElementById('lv-msearch') || document.querySelector('#livetv-chips input[type=search]'); if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); } },
+            pageKeys: true,
             epgDescUrl: id => `${SERVICE}/live/${S.subKey}/epgdesc.json?ch=${encodeURIComponent(id)}${lvQ('&')}`,
             accent: PREF('accent', '') || '#7B5BF5',
             onTune: (cid, name) => _lvPlayCh(cid, name, [], null),
@@ -961,11 +993,7 @@ async function lvRenderGuide(grid) {
     const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     // 4 day tabs (AJ Sep 25): from a Thursday, 3 tabs stopped at Saturday — Sunday games
     // need their own tab; server ships 96h of listings now
-    let h = '<div class="lv-days">' + [0, 1, 2, 3].map(o => {
-        const label = o === 0 ? 'Today' : o === 1 ? 'Tomorrow'
-            : new Date(now + o * 86400e3).toLocaleDateString('en-US', { weekday: 'long' });
-        return `<button class="lv-chip${o === lvDay ? ' on' : ''}" data-day="${o}">${label}</button>`;
-    }).join('') + '</div>';
+    let h = '';
     if (rec.length && lvDay === 0) {
         h += `<div class="lvcw"><div class="lvcw-t">${mob ? '↻ Continue watching' : 'Continue watching — Live TV'}</div><div class="lvcw-row">` + rec.map(c => {
             const nowP = c.progs.find(p => p.s <= now && p.e > now);
@@ -1200,46 +1228,104 @@ async function lvRenderBanner(el) {
 // 📅 UPCOMING view (AJ Oct 17 "its own tab"): every upcoming game across ALL sports, one
 // horizontal strip PER sport (not the banner's flattened, 25-capped mix), grouped + labelled
 // like the TV app. Times are server-formatted (ET); cards tune straight to the channel.
+// "USA: NBC Sports Philadelphia", "NBA: Indiana Pacers": the part before the colon is the provider's, not a name
+const lvChName = n => { const x = String(n || '').replace(/^\s*(USA?|UK|CA|NBA|NFL|NHL|MLB|WNBA|Tubi|Live)\s*:\s*/i, '');
+    return / /.test(x) && x === x.toUpperCase() && /[A-Z]{5}/.test(x) ? x.toLowerCase().replace(/(^|[\s.-])[a-z]/g, c => c.toUpperCase()) : x; };   // "COLORADO AVALANCHE" → "Colorado Avalanche"
 // ON NOW (Dec 26, TV parity): one page of "what can I watch this second" — the creator's
 // stream first when live, games in progress with scores, what's coming up, your favorites,
 // what you watched last, then a strip per kind of channel. Sports strips obey the Sports switch.
 // the last 90 minutes before a game count down instead of showing the clock time
 function lvSoonWhen(g) { const m = Math.ceil((+g.s - Date.now()) / 60e3); return (m >= 1 && m <= 60) ? `Starts in ${m} min` : (g.when || ''); }
-let lvFinalsToday = [];
+/** One game, the TV app's scoreboard card: a tag (LIVE / HALFTIME / FINAL / when it starts), then a team per line with its logo and score. */
+function lvGameCard(g, live) {
+    const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    const st = String(g.st || ''), tm = g.tm || [], show = live && PREF('scores', true), unit = { Football: 'Qtr', Basketball: 'Qtr', Hockey: 'Period' }[g._sp || g.sp] || '';
+    const m = Math.ceil((+g.s - Date.now()) / 60e3);
+    const [pill, cls] = !live ? (m >= 1 && m <= 60 ? [`IN ${m} MIN`, 'soon'] : [g.when || 'LATER', 'when'])
+        : /half/i.test(st) ? ['HALFTIME', 'brk'] : /end|intermission|delay/i.test(st) ? ['BREAK', 'brk'] : /final/i.test(st) ? ['FINAL', 'fin'] : ['LIVE', 'live'];
+    let clock = pill === 'LIVE' ? gameClock(g) : pill === 'BREAK' ? st : '';
+    if (unit) clock = pill === 'LIVE' ? clock.replace(/^(1st|2nd|3rd|4th) (.+)$/, `$1 ${unit} · $2`) : clock.replace(/(1st|2nd|3rd|4th)$/, `$1 ${unit}`);
+    const sc = [0, 1].map(i => tm[i] && tm[i].sc !== '' && tm[i].sc != null ? +tm[i].sc : -1);
+    const on = show && pill === 'LIVE', sit = on && g.sit ? g.sit : '';
+    const small = u => u.includes('a.espncdn.com/i/') ? 'https://a.espncdn.com/combiner/i?img=' + u.split('a.espncdn.com')[1] + '&w=96&h=96' : u;
+    const line = i => { const t = tm[i], lead = show && sc[i] > sc[1 - i], tied = !show || sc[0] === sc[1];
+        return `<div class="gc-t${lead ? ' lead' : ''}${lead || tied ? '' : ' dim'}"><span class="gc-l"><b>${esc((t.a || '').slice(0, 4))}</b>${t.logo ? `<img alt="" loading="lazy" src="${esc(small(t.logo))}" onload="this.previousSibling.style.display='none'" onerror="this.remove()">` : ''}</span><span class="gc-n">${esc(t.n || t.a)}${on && g.pos && g.pos === t.a ? ' <i>🏈</i>' : ''}</span><span class="gc-s">${show && sc[i] >= 0 ? sc[i] : ''}</span></div>`; };
+    return `<div class="lvb-card gc${g.chid ? '' : ' over-game'}" ${g.chid ? `data-ch="${esc(g.chid)}" ` : ''}data-g="${esc((g.chid || g.t) + ':' + g.s)}" data-n="${esc(g.t)}"><div class="gc-h"><span class="gc-p ${cls}">${esc(pill)}</span><span class="gc-c">${esc(clock)}</span></div>`
+        + (tm.length === 2 ? line(0) + line(1) : `<div class="gc-t lead"><span class="gc-n">${esc(g.t)}</span></div>`)
+        + `<div class="lvb-m gc-f${sit ? (g.rz ? ' rz' : ' sit') : ''}">${esc(sit || lvChName(g.ch))}</div></div>`;
+}
+function lvGamesHtml(d) {
+    const now = Date.now(), all = (k) => (d?.sports || []).flatMap(sp => (sp[k] || []).map(g => ({ ...g, _sp: sp.sport })));
+    const strip = (cls, title, cards) => cards.length ? `<div class="lvb-strip games ${cls}"><div class="lvb-h">${title}</div><div class="lvb-row">${cards.join('')}</div></div>` : '';
+    return strip('a', '<span class="lvb-livehdr">LIVE</span>&nbsp;games', all('live').map(g => lvGameCard(g, true)))
+        + strip('b', 'Coming up', all('soon').filter(g => g.s - now < 12 * 3600e3).sort((a, b) => a.s - b.s).slice(0, 25).map(g => lvGameCard(g, false)))
+        + strip('c', 'Final scores today', (d?.finals || []).map(g => lvGameCard(g, true)));
+}
+let _lvOnNowTick = 0;
 async function lvRenderOnNow(grid, gd) {
     const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-    const sportsOn = PREF('guidesports', true), now = Date.now();
+    const sportsOn = PREF('guidesports', true), now = Date.now(), gen = _lvRenderGen;
     grid.innerHTML = '';
     const cb = document.createElement('div'); grid.appendChild(cb); creatorBanner(cb);
-    const body = document.createElement('div'); grid.appendChild(body);
+    const games = document.createElement('div'), body = document.createElement('div'); games.className = body.className = 'lvo'; grid.append(games, body);
+    const tune = (el) => el.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
     let h = '';
     if (sportsOn && !lvRegion) {
-        const d = await j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`).catch(() => null);
-        if (page !== 'livetv' || lvGenre !== 'On Now') return;
-        const sports = d?.sports || []; lvFinalsToday = d?.finals || [];
-        const live = sports.flatMap(sp => (sp.live || []).map(g => ({ ...g, _e: sp.emoji || '' })));
-        if (live.length) h += `<div class="lvb-strip"><div class="lvb-h"><span class="lvb-livehdr">LIVE</span> games</div><div class="lvb-row">` +
-            live.map(g => { const sc = gameScore(g), ck = sc ? gameClock(g) : '';
-                return `<div class="lvb-card live" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(sc || (g._e + ' ' + g.t))}</div><div class="lvb-m"><span class="lvb-dot"></span>${esc(ck || 'LIVE')} • ${esc(g.ch)}</div>${g.sit ? `<div class="lvb-m" style="color:${g.rz ? '#FF6B6B' : '#F5B83D'}">${g.pos ? '🏈 ' + esc(g.pos) + ' · ' : ''}${esc(g.sit)}</div>` : ''}</div>`; }).join('') + `</div></div>`;
-        const soon = sports.flatMap(sp => (sp.soon || []).map(g => ({ ...g, _e: sp.emoji || '' })))
-            .filter(g => g.s - now < 12 * 3600e3).sort((a, b) => a.s - b.s).slice(0, 25);
-        if (soon.length) h += `<div class="lvb-strip"><div class="lvb-h">Coming up</div><div class="lvb-row">` +
-            soon.map(g => `<div class="lvb-card" data-ch="${esc(g.chid)}" data-n="${esc(g.t)}"><div class="lvb-t">${esc(g._e + ' ' + g.t)}</div><div class="lvb-m">${esc(lvSoonWhen(g))} • ${esc(g.ch)}</div></div>`).join('') + `</div></div>`;
+        const get = () => j(`${SERVICE}/live/${S.subKey}/games.json${lvQ('?')}`).catch(() => null);
+        const here = () => page === 'livetv' && lvGenre === 'On Now' && gen === _lvRenderGen && games.isConnected;
+        const d = await get();
+        if (!here()) return;
+        games.innerHTML = lvGamesHtml(d); tune(games); lvoMore(games);
+        // scores move by themselves; the page stays put (only what changed on a card is touched)
+        clearInterval(_lvOnNowTick);
+        _lvOnNowTick = setInterval(async () => {
+            if (!here()) return clearInterval(_lvOnNowTick);
+            if (document.hidden || document.getElementById('web-player')) return;
+            const d2 = await get(); if (!d2 || !here()) return;
+            const next = document.createElement('div'); next.innerHTML = lvGamesHtml(d2);
+            const ids = el => [...el.querySelectorAll('.gc')].map(c => c.closest('.lvb-strip').className.split(' ')[2] + c.dataset.g).join('|');
+            if (ids(next) !== ids(games)) { const sc = $('content'), y = sc.scrollTop; games.replaceChildren(...next.childNodes); tune(games); lvoMore(games); sc.scrollTop = y; return; }
+            const old = games.querySelectorAll('.gc');
+            next.querySelectorAll('.gc').forEach((c, i) => {
+                for (const q of ['.gc-h', '.gc-n', '.gc-s', '.gc-f']) { const a = old[i].querySelectorAll(q), b = c.querySelectorAll(q);
+                    b.forEach((x, k) => { if (a[k] && a[k].innerHTML !== x.innerHTML) a[k].innerHTML = x.innerHTML; if (a[k]) a[k].className = x.className; }); }
+                const a = old[i].querySelectorAll('.gc-t'); c.querySelectorAll('.gc-t').forEach((x, k) => { if (a[k]) a[k].className = x.className; });
+            });
+        }, 30e3);
     }
-    // today's finished games, each marked FINAL (same strip as the TV app)
-    if (sportsOn && lvFinalsToday.length) h += `<div class="lvb-strip"><div class="lvb-h">Final scores today</div><div class="lvb-row">` +
-        lvFinalsToday.map(g => { const t = g.tm || [];
-            return `<div class="lvb-card"><div class="lvb-t">${esc(t.length === 2 ? `${t[0].a} ${t[0].sc} – ${t[1].a} ${t[1].sc}` : g.t)}</div><div class="lvb-m">FINAL • ${esc(g.sp || '')}</div></div>`; }).join('') + `</div></div>`;
     const chCard = c => { const p = (c.progs || []).find(p => p.s <= now && p.e > now);
-        return `<div class="lvb-card" data-ch="cklive:${esc(c.id)}" data-n="${esc(c.name)}"><div class="lvb-t">${esc(p?.t || c.name)}</div><div class="lvb-m">${esc(c.cleanName || c.name)}</div></div>`; };
+        const pct = p ? Math.max(2, Math.min(100, Math.round(100 * (now - p.s) / Math.max(1, p.e - p.s)))) : 0;
+        return `<div class="lvb-card ch" data-ch="cklive:${esc(c.id)}" data-n="${esc(c.name)}"><div class="lvb-l"><b>${esc(window.CKGuide2?.initials(lvChName(c.name)) || '')}</b>${c.logo ? `<img loading="lazy" alt="" src="${esc(c.logo)}" onload="this.previousSibling.style.display='none'" onerror="this.remove()">` : ''}</div><div class="lvb-x"><div class="lvb-t">${esc(p?.t || lvChName(c.name))}</div><div class="lvb-m">${esc(lvChName(c.cleanName || c.name))}${p ? ' • until ' + new Date(p.e).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}</div>${p ? `<div class="lvb-bar"><i style="width:${pct}%"></i></div>` : ''}</div></div>`; };
     const strip = (title, list) => { if (list.length) h += `<div class="lvb-strip"><div class="lvb-h">${esc(title)}</div><div class="lvb-row">${list.slice(0, 24).map(chCard).join('')}</div></div>`; };
     strip('★ Favorites', gd?.favChannels || []);
     const chans = gd?.channels || [];
-    strip('Recently watched', chans.filter(c => c.section === 'Recently Watched'));
+    // the server's own list of what you watched last, wherever the channel sits in the guide
+    const allCh = [...chans, ...(gd?.favChannels || [])];
+    const recent = (gd?.recent || []).map(id => allCh.find(c => c.id === id)).filter(Boolean);
+    const oneEach = (l) => { const s = new Set(); return l.filter(c => { const k = lvChName(c.cleanName || c.name).toLowerCase().trim(); return !s.has(k) && s.add(k); }); };
+    strip('Recently watched', oneEach(recent.length ? recent : chans.filter(c => c.section === 'Recently Watched')).slice(0, 12));
     for (const sec of [...(sportsOn ? ['Sports'] : []), 'News', 'Movies', 'Entertainment', 'Kids', 'Documentary', 'Lifestyle', 'Music'])
         strip(sec + ' on now', chans.filter(c => c.section === sec && (c.progs || []).some(p => p.s <= now && p.e > now)));
-    body.innerHTML = h || '<div class="lv-loading">Nothing on right now — open the Guide.</div>';
+    body.innerHTML = h || '<div class="lv-loading lv-none">Nothing on right now — open the Guide.</div>';
     body.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => _lvPlayCh(c.dataset.ch, c.dataset.n, [], c));
+    lvoMore(body);
+}
+/** On Now on a computer: every section is rows down the page (two of them, then "Show all"), nothing to scroll sideways. */
+const lvoOpen = new Set();
+function lvoMore(body) {
+    body.querySelectorAll('.lvb-strip').forEach(st => {
+        const row = st.querySelector('.lvb-row'), h = st.querySelector('.lvb-h'), key = h.textContent.trim();
+        const b = document.createElement('button'); b.className = 'lvb-more';
+        const paint = () => { const open = lvoOpen.has(key); st.classList.toggle('open', open); b.textContent = open ? 'Show less' : `Show all ${row.children.length}`; };
+        b.onclick = () => { lvoOpen.has(key) ? lvoOpen.delete(key) : lvoOpen.add(key); paint(); };
+        h.appendChild(b); paint();
+    });
+    const fit = () => body.querySelectorAll('.lvb-strip').forEach(st => {
+        const row = st.querySelector('.lvb-row'), cols = getComputedStyle(row).gridTemplateColumns.split(' ').length;
+        st.querySelector('.lvb-more').hidden = row.children.length <= cols * 2;
+        [...row.children].forEach((c, i) => c.classList.toggle('over', i >= cols * 2));
+    });
+    fit(); const ro = new ResizeObserver(() => body.isConnected ? fit() : ro.disconnect()); ro.observe(body);
 }
 // UPCOMING = A SCHEDULE (AJ Dec 30: "upcoming on mobile and web is bad"): it was thin strips scrolled sideways, one
 // per sport, with no teams' logos and no days. Now: one list in time order under Today / Tomorrow / the day, each
@@ -1295,7 +1381,7 @@ async function lvRenderUpcoming(grid) {
 // the next fetch made a fresh star look broken (AJ Sep 17 "doesn't add until i refresh")
 let _lvFavGateId = '', _lvFavGateAt = 0;
 async function _lvFavSet(id, on) {
-    if (lvLocked) { lvNoPlay(); return false; }   // look-only guide: favorites come with Live TV
+    if (lvLocked) { lvNoPlay(); return false; }   // look-only guide: favorites are part of Live TV; say so instead of a star that comes back
     // 1.2s per-channel double-fire guard (Android favToggle parity, Nov 14): fav POSTs
     // could land in identical pairs — add-then-remove = a star that silently un-stars.
     // Gated HERE at the single choke point, never also at callers (second gate eats the first).
@@ -1472,10 +1558,9 @@ async function lvLiveOk() {
     if (!Array.isArray(m)) return false;
     return !(m.length === 1 && m[0].id === 'cklive:upgrade');
 }
-async function livetvPage() {
+async function livetvPage(keepTop) {   // keepTop = the search box was emptied: only what's under it is drawn again, so the cursor stays in the box
     if (!S.liveCat) return;
     const chips = $('livetv-chips'), grid = $('livetv-grid');
-    const sel = $('lv-region');
     // page re-render (chip/region/search-clear): orphan any in-flight guide chunk pump and
     // drop the old view's delegated handlers before new content lands
     _lvRenderGen++;
@@ -1501,26 +1586,14 @@ async function livetvPage() {
         if (_lvLockChk.browse) lvLocked = 'live';
     }
     if ((lockChk?.metas || []).length === 1 && lockChk.metas[0].id === 'cklive:upgrade' && !lvLocked) {
-        if (sel) sel.style.display = 'none';
         const bn = $('livetv-banner'); if (bn) bn.innerHTML = '';
         document.getElementById('lv-msearch')?.remove();
         chips.innerHTML = '';
         const pc = planCard(planOver() ? 'over' : 'live'); pc.classList.add('mid'); grid.replaceChildren(pc);
         return;
     }
-    if (sel) sel.style.display = '';
-    if (sel && !sel._wired) { sel._wired = 1; sel.onchange = () => { lvRegion = sel.value; lvGenre = 'Guide'; lvShowAll = false; livetvPage(); }; }
-    // REGION LIST from the guide payload (AJ Oct 17 "web doesnt even have the countries, its
-    // behind"): the HTML only hard-coded USA/UK/Canada. The guide.json carries the full list
-    // of provider countries (code+label+flag) — rebuild the dropdown from it, like the TV app.
-    if (sel) lvGuideData().then(d => {
-        const regs = d && d.regions;
-        if (!Array.isArray(regs) || !regs.length || sel._regFilled) return;
-        sel._regFilled = 1;
-        sel.innerHTML = regs.map(r => `<option value="${r.code || ''}"${(r.code || '') === lvRegion ? ' selected' : ''}>${r.flag || ''} ${r.label || r.code}</option>`).join('');
-    }).catch(() => {});
     const banner = $('livetv-banner');
-    if (banner) {
+    if (banner && !keepTop) {
         // guidev2 carries the 🔴 live-game sections INSIDE the grid — the old Live Now strips
         // on top doubled them (AJ Nov 14 "live now is still at the top"). Other chips keep them.
         if ((lvGenre === 'Guide' && localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2) || lvGenre === 'On Now' || lvGenre === '📅 Upcoming') banner.innerHTML = '';
@@ -1566,6 +1639,7 @@ async function livetvPage() {
     const allTabs = ['On Now', 'Guide', ...(lvRegion || !sportsOn ? [] : ['📅 Upcoming']), ...secsShown,
         '★ Favorites', ...(lvRegion ? [] : ['Local', '24/7']), 'All Channels'];
     const genres = wideJump ? allTabs.filter(g => g === 'On Now' || g === 'Guide' || g === lvGenre) : allTabs;
+    if (!keepTop) {
     chips.innerHTML = '';
     for (const g of genres) {
         const b = document.createElement('button');
@@ -1596,11 +1670,11 @@ async function livetvPage() {
     sin.style.cssText = 'background:#1c1c22;border:1px solid #3a3a44;border-radius:16px;padding:6px 14px;color:#fff;min-width:190px;font-size:14px;outline:none';
     sin.oninput = () => { clearTimeout(sin._t); sin._t = setTimeout(async () => {
         const qq = sin.value.trim();
-        if (!qq) return livetvPage();
+        if (!qq) return livetvPage(true);
         const d2 = await j(S.liveCat.base + `/catalog/tv/${S.liveCat.cat.id}/search=${encodeURIComponent(qq)}${lvQ('&')}.json`);
         if (qq !== sin.value.trim()) return;   // stale response, user kept typing
         const metas = lvUsaFirst(d2?.metas || [], qq);
-        grid.innerHTML = metas.length ? '' : '<div class="lv-loading">No channels or shows match.</div>';
+        grid.innerHTML = metas.length ? '' : '<div class="lv-loading lv-none">No channels or shows match.</div>';
         const gl = metas.map(m => ({ id: m.id, name: m.name, now: '' }));
         for (const m of metas) {
             _lvRow(grid, m, gl);
@@ -1618,6 +1692,7 @@ async function livetvPage() {
         sin.style.cssText += ';display:block;width:100%;max-width:none;min-width:0;margin:.15rem 0 .5rem';
         banner ? banner.after(sin) : chips.before(sin);
     } else chips.appendChild(sin);
+    }
     if (lvGenre === 'Guide') {
         // guidev2 default (TV parity); '0' opts out, and lvRenderGuide2 self-falls-back on error
         if (localStorage.getItem('ckguidev2') !== '0' && window.CKGuide2) return lvRenderGuide2(grid);
@@ -1629,7 +1704,7 @@ async function livetvPage() {
     if (lvGenre === '★ Favorites') {
         // full channel objects ride in guide.json favChannels — region-independent
         const chans = gd?.favChannels || [];
-        grid.innerHTML = chans.length ? '' : '<div class="lv-loading">No favorites yet — hit the ★ on any channel (search finds the hidden ones).</div>';
+        grid.innerHTML = chans.length ? '' : '<div class="lv-loading lv-none">No favorites yet — hit the ★ on any channel (search finds the hidden ones).</div>';
         const guideList = chans.map(c => ({ id: 'cklive:' + c.id, name: c.name, now: (c.progs.find(p => p.s <= now && p.e > now) || {}).t || '' }));
         for (const c of chans) {
             const nowP = c.progs.find(p => p.s <= now && p.e > now), nextP = c.progs.find(p => p.s > now);
@@ -1669,7 +1744,7 @@ async function livetvPage() {
             chans = [...liveL, ...rest];
         }
         const guideList = chans.map(c => ({ id: 'cklive:' + c.id, name: c.name, now: (c.progs.find(p => p.s <= now && p.e > now) || {}).t || '' }));
-        grid.innerHTML = chans.length ? '' : '<div class="lv-loading">Nothing here right now.</div>';
+        grid.innerHTML = chans.length ? '' : '<div class="lv-loading lv-none">Nothing here right now.</div>';
         for (const c of chans) {
             const nowP = c.progs.find(p => p.s <= now && p.e > now), nextP = c.progs.find(p => p.s > now);
             _lvRow(grid, { id: 'cklive:' + c.id, name: c.name, poster: c.logo, ckGuide: { now: nowP, next: nextP } }, guideList);
@@ -1686,7 +1761,7 @@ async function livetvPage() {
         const d = await j(S.liveCat.base + path);
         if (my !== _lvCatalogGen) return;   // user switched chips mid-load
         const metas = d?.metas || [];
-        if (!metas.length && !skip) { grid.innerHTML = '<div class="lv-loading">No channels in this category right now.</div>'; return; }
+        if (!metas.length && !skip) { grid.innerHTML = '<div class="lv-loading lv-none">No channels in this category right now.</div>'; return; }
         const guideList = metas.map(m => ({ id: m.id, name: m.name, now: (m.description || '').split('\n')[0] }));
         for (const m of metas) _lvRow(grid, m, guideList);
         skip += metas.length;
@@ -1735,14 +1810,35 @@ function syncFavs(favs) {
     const key = (S.pid || '') + '|' + [...favs].sort().join(','), was = _syncFavs;
     _syncFavs = key;
     if (!was || was === key || was.split('|')[0] !== (S.pid || '')) return;
-    try { _lvGuideBust(); if (page === 'livetv') livetvPage(); } catch {}
+    // starred right here: this screen already shows it
+    const mine = _lvGuideCache.d?.favs;
+    if (mine && [...mine].sort().join(',') === [...favs].sort().join(',')) return;
+    try {
+        _lvGuideBust();
+        if (page !== 'livetv') return;
+        const g = $('livetv-grid').__ckg2;
+        if (!g) return void livetvPage();
+        _lvGuideFetch().then(() => { if (page === 'livetv' && $('livetv-grid').__ckg2 === g && _lvGuideCache.d) g.refresh(_lvGuideCache.d); }).catch(() => {});   // the open guide takes the new stars where it stands
+    } catch {}
 }
 setInterval(() => syncTick(false), 15e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTick(true); });
+let titleRepaint = null;   // the open title page: its My List / Watched / thumbs buttons
 let epRepaint = null;   // the open show page: redraws its episode list + buttons
+let subRedo = null;   // draws the open Settings sub-page again (Shelves, Shelf order) after a sync brought a change
+const homeLook = () => JSON.stringify([PREF('top10', true), PREF('titles', true), PREF('hidewatched', false), PREF('accent', ''), pstate().shelves || null]);
+// a setting changed on another device: the open Settings page shows it (a stale switch turned it back), Home redraws
+function syncedSettings(lookWas, setWas) {
+    const look = homeLook() !== lookWas, set = JSON.stringify(pstate().prefs || {}) !== setWas;
+    if (set && page === 'settings' && !document.getElementById('prof-ov') && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !$('set-back')) renderSettings();   // a sub-page stays open
+    if (look && page === 'settings' && $('set-back') && subRedo && !document.querySelector('.reorder-row.dragging')) { const sc = $('content'), y = sc.scrollTop; subRedo(); sc.scrollTop = y; }
+    if (look) { if (page === 'home' && $('content').scrollTop < 200) home(); else homeOld = true; }
+}
+let homeOld = false;
 async function syncPull() {
     const st = await pullAccount();
     if (!st) return;
+    const prefWas = homeLook(), setWas = JSON.stringify(pstate().prefs || {}), sigWas = syncSig();
     S.state = st; applyAccountPrefs();
     // the active profile may have been renamed/recolored on another device — keep the
     // rail chip live too, not just the content rows (Sep 17 profile-sync pass)
@@ -1754,7 +1850,9 @@ async function syncPull() {
     const sig = syncSig();
     if (sig !== lastSyncSig) for (const k of Object.keys(newEpCache)) delete newEpCache[k];   // another device watched something
     try { titleRepaint && titleRepaint(); } catch {}
-    if (sig === lastSyncSig) return;
+    try { syncedSettings(prefWas, setWas); } catch {}
+    // added here, then taken off on another device = the same as the last look, yet not what is on the screen
+    if (sig === lastSyncSig && sig === sigWas) return;
     lastSyncSig = sig;
     if (page === 'home') { hero(pstate()); paintContinueRow(); }
     if (page === 'library' && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '')) { try { library(); } catch {} }
@@ -1764,8 +1862,8 @@ async function syncPull() {
     // forever — patch eyes/checks onto existing tiles whenever fresh state lands
     try {
         document.querySelectorAll('.poster').forEach(po => {
-            const t = po._ckT;
-            if (!t || po.querySelector('.cw-x')) return;   // CW row keeps its ✕, no badges
+            const t = po._ckT, cw = !!po.querySelector('.cw-x');
+            if (!t) return;
             const wrap = po.querySelector('.pwrap'); if (!wrap) return;
             const { inList, isDone } = markState(t);   // matches TMDB home tiles by name too
             const want = (cls, on, txt) => {
@@ -1773,7 +1871,7 @@ async function syncPull() {
                 if (on && !el) { el = document.createElement('div'); el.className = cls; el.textContent = txt; wrap.appendChild(el); }
                 if (!on && el) el.remove();
             };
-            want('badge-list', inList, '✓');
+            want('badge-list', inList && !cw, '✓');   // Continue Watching has its ✕ in that corner
             want('badge-done', isDone, '');
         });
     } catch {}
@@ -1785,14 +1883,18 @@ let page = 'home';
 // scroller, and nothing remembered where you were. Each list page now keeps its own scroll
 // position, detail/episode pages always open at the top, and navSeq lets a slow page load
 // notice that you already went somewhere else instead of yanking you back.
+let homeStale = false;
 let navSeq = 0, navAt = 0, navDepth = 0, navPopping = false;
-const navScroll = {};
+const navScroll = {}, navSide = {};
 const NAV_LISTS = ['home', 'search', 'discover', 'library', 'downloads', 'livetv', 'settings'];
 function nav(which) {
     // KIDS profile: Home (the Kids page), a title and its episodes — nothing else exists
     if (kidProfile() && !['home', 'detail', 'episode'].includes(which)) which = 'home';
     const sc = $('content'), from = page;
-    if (sc && NAV_LISTS.includes(from) && from !== which) navScroll[from] = sc.scrollTop;
+    if (sc && NAV_LISTS.includes(from) && from !== which) {
+        navScroll[from] = sc.scrollTop;
+        navSide[from] = [...document.querySelectorAll('#view-' + from + ' .strip')].map((e, i) => [e, i, e.scrollLeft]).filter(x => x[2] > 0);
+    }
     navSeq++; navAt = Date.now();
     // browser / phone Back button: one history entry per page change (web only, not the desktop shell)
     if (from !== which && !navPopping && !window.ck?.isDesktop && !/[?&]tv=/.test(location.search)) {
@@ -1807,10 +1909,16 @@ function nav(which) {
     // focus the box only when arriving from a tab, not when coming Back to results (that
     // scrolled the list to the top and popped the phone keyboard)
     if (which === 'search' && !['detail', 'episode', 'person'].includes(from)) setTimeout(() => $('search').focus({ preventScroll: true }), 50);
-    if (which === 'discover' && !$('discover-rows').childElementCount) discover();
+    if (which === 'home' && homeDrawn && homeDrawn !== homeLook()) homeOld = true;   // rows picked in Settings show without a reload
+    if (which === 'home' && homeOld) { homeOld = homeStale = false; try { home(); } catch {} }
+    if (which === 'home' && homeStale) { homeStale = false; try { hero(pstate()); paintContinueRow(); } catch {} }   // watched something meanwhile
+    if (which === 'discover' && (dFailed || !$('discover-rows').childElementCount)) discover();
     if (which === 'library') library();
     if (which === 'downloads') downloadsPage();
     if (which === 'settings') renderSettings();
+    const side = from !== which && navSide[which];
+    if (side && side.length) { const go = () => { if (page !== which) return; const now = document.querySelectorAll('#view-' + which + ' .strip');
+        for (const [e, i, x] of side) { const t = e.isConnected ? e : now[i]; if (t && !t.scrollLeft) t.scrollLeft = x; } }; go(); requestAnimationFrame(go); setTimeout(go, 60); setTimeout(go, 180); }   // a row can't be moved until it has been drawn once
     if (restore !== null) { sc.scrollTop = restore; requestAnimationFrame(() => { if (page === which) sc.scrollTop = restore; }); }
 }
 // one step "up", exactly what the on-page ‹ Back buttons do
@@ -1818,12 +1926,42 @@ function navBack() {
     if (page === 'episode') { $('ep-back').click(); return true; }
     if (page === 'detail') { $('back').click(); return true; }
     if (page === 'person') { $('person-back')?.click(); return true; }
+    if (page === 'settings' && $('set-back')) { renderSettings(); return true; }   // Shelves, Shelf order…: back to Settings
     if (page !== 'home') { nav('home'); return true; }
+    return false;
+}
+// Enter / Space on a settings row, a switch or the menu does what a click does
+document.querySelectorAll('.rail-item').forEach(n => { n.tabIndex = 0; n.setAttribute('role', 'button'); });
+document.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.srow[role], .rail-item[role]')) { e.preventDefault(); e.target.click(); }
+});
+/** Close whatever pop-up is on top. Back and Escape both ask this first: they used to change the page behind it. */
+function closeTop() {
+    const last = (sel) => [...document.querySelectorAll(sel)].pop();
+    const ask = last('.ck-ask');
+    if (ask) { if (ask.onclick) ask.onclick({ target: ask }); if (ask.isConnected) ask.remove(); return true; }
+    const el = document.getElementById('ck-sheet') || document.getElementById('trailer-cover');
+    if (el) { el.id === 'trailer-cover' ? el.querySelector('button').click() : el.remove(); return true; }
+    const rpt = document.querySelector('#web-player .wp-reportbox'); if (rpt) { rpt.remove(); return true; }
+    const pan = document.querySelector('#web-player .wp-menu:not(.hidden), #web-player .wp-subpanel:not(.hidden), #web-player .wp-eps:not(.hidden), #web-player .wp-infobox:not(.hidden)');
+    if (pan) { pan.classList.add('hidden'); return true; }
+    if (document.querySelector('#web-player')) return false;      // the player has its own Back
+    const mv = document.getElementById('lv-multiview');
+    if (mv) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return true; }   // its own ladder: channel list, then the wall
+    const ov = document.getElementById('accent-ov') || document.getElementById('prof-ov') || document.getElementById('gate');
+    if (ov) { ov.remove(); return true; }
     return false;
 }
 window.addEventListener('popstate', () => {
     if (navDepth <= 0) return;            // not ours: let the browser leave
     navDepth--;
+    if (closeTop()) { try { history.pushState({ ckp: page }, ''); navDepth++; } catch {} return; }
+    // the mini guide steps back to the full picture first, like the apps
+    if (document.querySelector('#web-player .wp-fullguide')) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        try { history.pushState({ ckp: page }, ''); navDepth++; } catch {}
+        return;
+    }
     // Back while the player is open only closes the player: put the entry back so the
     // page underneath still has its own Back step
     if (document.querySelector('#web-player .wp-back')) {
@@ -1839,9 +1977,11 @@ window.addEventListener('popstate', () => {
     if (!moved && navDepth > 0) { const n = navDepth; navDepth = 0; try { history.go(-n); } catch {} }
 });
 document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || !e.isTrusted && document.getElementById('lv-multiview')) return;
     if (document.querySelector('#web-player')) return;   // the player owns Escape
+    if (document.getElementById('lv-multiview')) return; // so does the wall
+    if (closeTop()) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
     if (page === 'episode' || page === 'detail' || page === 'person') navBack();
 });
 // a second click landing within 350ms of a page change hit whatever slid under the cursor
@@ -1879,6 +2019,16 @@ function eyeOff(st, id) {
     const at = +((st.addedTs || {})['wt:' + id] || 0);
     return at > 0 && (newEpAirCache[id] || 0) > at;
 }
+const imdbSeen = (() => { try { return JSON.parse(localStorage.getItem('ck-tmdb2imdb') || '{}'); } catch { return {}; } })();   // '' = couldn't tell
+const _imdbAsk = new Set();
+function learnImdb(t) {
+    const k = (t.type || '') + t.tmdb; if (_imdbAsk.has(k)) return; _imdbAsk.add(k);
+    resolveImdb(t).catch(() => null).then(id => {
+        imdbSeen[k] = id || '';
+        if (id) try { localStorage.setItem('ck-tmdb2imdb', JSON.stringify(imdbSeen)); } catch {}
+        clearTimeout(learnImdb.t); learnImdb.t = setTimeout(repaintBadges, 60);
+    });
+}
 function markState(t) {
     const st = pstate();
     const nm = (t.name || '').toLowerCase().trim();
@@ -1886,6 +2036,13 @@ function markState(t) {
     const wl = st.watchlist || [];
     const wt = st.watchedTitles || [];
     const nameHit = (arr) => nm && arr.some(x => (x.name || '').toLowerCase().trim() === nm && (!x.type || !ty || x.type === ty));
+    // tiles from TMDB lists have no IMDb id: "The Office" (US) watched used to put its eye on the UK one too.
+    // Ask which title it really is (remembered on this device) and go by that; the name is only the fallback.
+    const known = t.id?.startsWith?.('tt') ? t.id : imdbSeen[ty + t.tmdb];
+    if (known) {
+        return { inList: wl.some(x => x.id === known), isDone: (st.watchedIds || []).includes(known) && !eyeOff(st, known) };
+    }
+    if (t.tmdb && known === undefined && (nameHit(wl) || nameHit(wt))) { learnImdb(t); return { inList: false, isDone: false }; }
     const inList = (t.id ? wl.some(x => x.id === t.id) : false) || nameHit(wl);
     const same = t.id ? null : wt.find(x => nm && (x.name || '').toLowerCase().trim() === nm && (!x.type || !ty || x.type === ty));
     const isDone = ((t.id ? (st.watchedIds || []).includes(t.id) : false) || nameHit(wt)) && !eyeOff(st, t.id || same?.id);
@@ -1901,16 +2058,15 @@ function posterEl(t, opts = {}) {
         + (opts.chip ? `<div class="ep-chip">${opts.chip}</div>` : '')
         + (opts.removable ? `<div class="cw-x" title="Remove from Continue Watching">✕</div>` : '')
         + (inList && !opts.removable ? '<div class="badge-list">✓</div>' : '')
-        + (isDone && !opts.removable ? '<div class="badge-done"></div>' : '')
+        + (isDone ? '<div class="badge-done"></div>' : '')
         + (opts.newEps > 0 ? `<div class="badge-new">+${opts.newEps}</div>` : '')
         + (hasBar ? `<div class="bar"><div style="width:${opts.pct}%"></div></div>` : '')
         + `</div>`
-        + (PREF('titles', true) ? `<div class="pt" title="${(t.name || '').replace(/"/g, '&quot;')}">${t.name || ''}</div>` : '');
+        + (PREF('titles', true) ? `<div class="pt" title="${(t.tag || t.name || '').replace(/"/g, '&quot;')}">${t.tag || t.name || ''}</div>` : '');
     d.onclick = (e) => {
         if (d._lp) { d._lp = false; return; }                 // long-press already handled it
         if (e.target.classList.contains('cw-x')) return;
-        // Continue Watching plays right where they were, or opens the title's page with its episode list (Settings → "Continue Watching opens", default Play; its own setting next to Play buttons, AJ Dec 30 evening)
-        opts.removable && hasService() && !PREF('cwtitle', false) ? resumeTitle(t) : detail(t);
+        opts.removable && hasService() ? (PREF('cwtitle', false) ? titlePage(t) : resumeTitle(t)) : detail(t);   // Continue Watching plays right where they were, or opens the title's page with its episode list (Settings → "Continue Watching opens", default Play; back as its own setting next to Play buttons, AJ Dec 30 evening)
     };
     if (opts.removable) d.querySelector('.cw-x').onclick = () => removeContinue(t, d);
     // long-press (touch) / right-click (desktop) → native-style action sheet
@@ -1948,6 +2104,7 @@ function clearProgress(t) {
         st.removedTs = stamp(st.removedTs, 'pos:' + k); delete pos[k];
     }
     pushAccount();
+    if (page === 'home') { try { hero(st); } catch {} } else homeStale = true;   // the big Resume banner kept offering it
     // the other resume record: the answer is checked and it is sent once more if it didn't land (the old spot came back on Play)
     const clr = { url: `${SERVICE}/player/clear`, method: 'POST', body: { k: S.subKey, u: S.useg, i: t.id } };
     (async () => {
@@ -1960,10 +2117,11 @@ function removeContinue(t, el) { if (S.guest) return; clearProgress(t); el.remov
 // Repaint the ✓ list / ✓ watched badges on every visible tile in place (after a long-press
 // toggle) — same logic the 60s sync pass uses, factored out so actions reflect instantly.
 function repaintBadges() {
+    try { titleRepaint && titleRepaint(); } catch {}   // the open title's own Watched button goes along
     try {
         document.querySelectorAll('.poster').forEach(po => {
-            const t = po._ckT;
-            if (!t || po.querySelector('.cw-x')) return;   // CW row keeps its ✕, no badges
+            const t = po._ckT, cw = !!po.querySelector('.cw-x');
+            if (!t) return;
             const wrap = po.querySelector('.pwrap'); if (!wrap) return;
             const { inList, isDone } = markState(t);
             const want = (cls, on, txt) => {
@@ -1971,7 +2129,7 @@ function repaintBadges() {
                 if (on && !el) { el = document.createElement('div'); el.className = cls; el.textContent = txt; wrap.appendChild(el); }
                 if (!on && el) el.remove();
             };
-            want('badge-list', inList, '✓');
+            want('badge-list', inList && !cw, '✓');   // Continue Watching has its ✕ in that corner
             want('badge-done', isDone, '');
         });
     } catch {}
@@ -1988,7 +2146,8 @@ async function titleMenu(t) {
     const items = [
         { icon: 'ℹ️', label: 'Details', onClick: () => detail(t) },
         { icon: inList ? '✓' : '＋', label: inList ? 'Remove from Library' : 'Add to Library',
-          onClick: async () => { const id = await resolveImdb(t); if (id) { toggleList({ id, type: t.type, name: nm, poster: t.poster }); repaintBadges(); } } },
+          onClick: async () => { const id = await resolveImdb(t); if (id) { toggleList({ id, type: t.type, name: nm, poster: t.poster }); repaintBadges();
+              if (page === 'library') { const sc = $('content'), y = sc.scrollTop; library(); requestAnimationFrame(() => { sc.scrollTop = y; }); } } } },
         { icon: '👁', label: isDone ? 'Mark as Unwatched' : 'Mark as Watched',
           onClick: async () => { const id = await resolveImdb(t); if (id) { toggleWatchedTitle({ id, type: t.type, name: nm, poster: t.poster }); repaintBadges(); if (page === 'home') paintContinueRow(); } } },
         { icon: '👍', label: 'Thumbs up — more like this',
@@ -2000,6 +2159,41 @@ async function titleMenu(t) {
         onClick: () => { clearProgress(t); if (page === 'home') paintContinueRow(); else if (page === 'library') library(); } });
     openSheet(nm, items);
 }
+// RIGHT-CLICK (AJ Dec 29): always our own menu, at the mouse. Posters, episodes and channels bring theirs; everything else gets this one.
+let rcAt = null;
+document.addEventListener('contextmenu', (e) => { rcAt = { x: e.clientX, y: e.clientY, t: Date.now(), mouse: (e.pointerType || 'mouse') === 'mouse' }; }, true);
+document.addEventListener('contextmenu', (e) => {
+    const sheet = document.getElementById('ck-sheet');
+    if (sheet && sheet.contains(e.target)) { e.preventDefault(); if (e.target === sheet) sheet.remove(); return; }
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    const el = e.target.closest ? e.target : document.body;
+    const f = el.closest('input, textarea');
+    if (f && !/^(checkbox|radio|range|button|submit)$/.test(f.type)) {
+        const at = () => { try { return [f.selectionStart, f.selectionEnd]; } catch { return [null, null]; } };
+        const [a, b] = at(), some = a !== null && b > a && f.type !== 'password';
+        const put = (txt) => { f.focus(); if (a === null) f.value = txt; else f.setRangeText(txt, a, b, 'end'); f.dispatchEvent(new Event('input', { bubbles: true })); };
+        const copy = () => navigator.clipboard?.writeText(f.value.slice(a, b)).catch(() => toast('Couldn\'t copy that'));
+        return openSheet('', [
+            ...(some ? [{ icon: '✂', label: 'Cut', onClick: () => { copy(); put(''); } }, { icon: '⧉', label: 'Copy', onClick: copy }] : []),
+            { icon: '📋', label: 'Paste', onClick: async () => { try { put(await navigator.clipboard.readText()); } catch { f.focus(); toast('Use the keyboard to paste here: Ctrl+V, or ⌘V on a Mac'); } } },
+            ...(f.value ? [{ icon: '☐', label: 'Select all', onClick: () => { f.focus(); f.select(); } }] : [])]);
+    }
+    const wp = el.closest('#web-player');
+    if (wp) {
+        const v = wp.querySelector('video'); if (!v) return;
+        return openSheet('', [{ icon: v.paused ? '▶' : '⏸', label: v.paused ? 'Play' : 'Pause', onClick: () => v.paused ? v.play() : v.pause() },
+            { icon: '✕', label: 'Close player', onClick: () => window.ckStop?.() }]);
+    }
+    const text = String(window.getSelection?.() || '').trim();
+    if (text) return openSheet('', [{ icon: '⧉', label: 'Copy', onClick: () => navigator.clipboard?.writeText(text).catch(() => {}) }]);
+    if (el.closest('#hero') && _heroItems[_heroIdx]) return titleMenu(_heroItems[_heroIdx]);
+    const back = document.querySelector(page === 'episode' ? '#ep-back' : page === 'detail' ? '#back' : '#none');
+    if (!document.getElementById('hero')) return;   // signed-out pages: nothing to go to
+    openSheet('', [...(back ? [{ icon: '‹', label: 'Back', onClick: () => back.click() }] : []),
+        { icon: '⌂', label: 'Home', onClick: () => nav('home') }, { icon: '⌕', label: 'Search', onClick: () => nav('search') },
+        { icon: '⟳', label: 'Refresh', onClick: () => location.reload() }]);
+});
 function openSheet(title, items) {
     document.getElementById('ck-sheet')?.remove();
     const ov = document.createElement('div'); ov.id = 'ck-sheet'; ov.className = 'ck-sheet-ov';
@@ -2014,6 +2208,12 @@ function openSheet(title, items) {
     ov.appendChild(card);
     ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
     document.body.appendChild(ov);
+    if (rcAt && Date.now() - rcAt.t < 500 && rcAt.mouse) {   // right-click with a mouse: small, at the pointer
+        ov.classList.add('at');
+        card.style.left = Math.max(8, Math.min(rcAt.x, innerWidth - card.offsetWidth - 8)) + 'px';
+        card.style.top = Math.max(8, Math.min(rcAt.y, innerHeight - card.offsetHeight - 8)) + 'px';
+    }
+    rcAt = null;
 }
 function addRow(label, items, opts, holder) {
     if (kidProfile()) items = (items || []).filter(kidAllowed);   // Kids: only cleared titles ever show
@@ -2204,12 +2404,15 @@ async function forYouRow(kind) {
 
 // ---------- new-episode badges (synced through newEpsSeen, key = season*10000+episode) ----------
 const newEpCache = {};
+const newEpTop = {};   // titleId -> newest aired episode (season*10000+episode)
 const newEpAirCache = {};   // titleId -> newest unwatched ep's air timestamp (drives CW order)
 // FIRST-PAINT ORDER (TV 2.0.258 parity): the air-time boosts persist per profile, so a
 // fresh page load sorts Continue Watching into its FINAL order on the very first paint —
 // before the async newEpisodeCount pass lands — instead of painting watch-stamp order
 // and reshuffling a second later.
 const _cwBoostKey = () => 'ckCwBoost:' + (S.pid || '');
+const newEpSeen = {};   // the +N each show had last time: on the poster from the first moment, until it has been counted again
+const newEpShow = (id) => id in newEpCache ? newEpCache[id] : ((pstate().newEpsSeen || {})[id] || 0) >= (newEpSeen[id]?.k || 0) ? 0 : (newEpSeen[id]?.n || 0);
 let _cwBoostPid = null;
 function loadCwBoosts() {
     if (_cwBoostPid === _cwBoostKey()) return;
@@ -2218,12 +2421,16 @@ function loadCwBoosts() {
         for (const [k, ts] of Object.entries(JSON.parse(localStorage.getItem(_cwBoostKey()) || '{}')))
             if (!(k in newEpAirCache)) newEpAirCache[k] = +ts || 0;
     } catch {}
+    for (const k of Object.keys(newEpSeen)) delete newEpSeen[k];
+    try { Object.assign(newEpSeen, JSON.parse(localStorage.getItem('ckCwNew:' + (S.pid || '')) || '{}')); } catch {}
 }
 function saveCwBoosts() {
     try {
         const out = {};
         for (const [k, ts] of Object.entries(newEpAirCache)) if (ts > 0) out[k] = ts;
         localStorage.setItem(_cwBoostKey(), JSON.stringify(out));
+        for (const [k, n] of Object.entries(newEpCache)) { if (n > 0) newEpSeen[k] = { n, k: newEpTop[k] || 1 }; else delete newEpSeen[k]; }
+        localStorage.setItem('ckCwNew:' + (S.pid || ''), JSON.stringify(newEpSeen));
     } catch {}
 }
 // one request for many shows' episode dates, instead of one each
@@ -2263,6 +2470,7 @@ async function newEpisodeCount(titleId) {
     const aired = (e) => !e.released || new Date(e.released) <= new Date();
     const key = (e) => e.season * 10000 + e.episode;
     const latestAiredKey = Math.max(0, ...eps.filter(aired).map(key));
+    newEpTop[titleId] = latestAiredKey;
     // opening the show clears the +N NUMBER only (TV 2.0.258, on ANY device — merged by
     // max) until something genuinely newer airs. The air-time ORDER boost below is
     // computed regardless and only dies when the new episodes are actually WATCHED —
@@ -2361,8 +2569,10 @@ function replaying(st, titleId, key, mark) {
 // they start it over.
 function cwShown(st) {
     loadCwBoosts();
-    return (st.continue || []).filter(t => t.type !== 'series' || !(st.watchedIds || []).includes(t.id)
-        || !(st.addedTs || {})['wt:' + t.id] || newEpAirCache[t.id] > 0
+    // a finished MOVIE stays off until it is really being watched again (AJ Dec 29: opened by accident right after the
+    // end put it straight back). Same rule on Android and Apple
+    return (st.continue || []).filter(t => !(st.watchedIds || []).includes(t.id) || keptInContinue(st, t.id)
+        || !(st.addedTs || {})['wt:' + t.id] || (t.type === 'series' && newEpAirCache[t.id] > 0)
         || replaying(st, t.id, (st.cwlast || {})[t.id] || t.id, t.id));
 }
 function cwSorted(st) {
@@ -2387,6 +2597,7 @@ function ckBg(u) {
     const m = /images\.metahub\.space\/background\/[a-z]+\/(tt\d+)\/img/.exec(u || '');
     return m ? `https://stream.couchking.app/tb/art/bg/${m[1]}.webp` : u;
 }
+const _heroMeta = new Map();   // …and its episodes, for the name under it
 const _heroBgCache = new Map();   // id → backdrop url, so flips don't re-fetch meta
 async function hero(st) {
     const h = $('hero');
@@ -2417,6 +2628,8 @@ async function hero(st) {
         _heroShow(pstate());
     }, 9000);
 }
+const _heroPics = {};   // url → loaded picture (kept, so the slide paints at once)
+const _heroReady = (url) => !url ? null : (_heroPics[url] = _heroPics[url] || new Promise(res => { const im = new Image(); im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(() => res(im)); im.onerror = () => res(null); im.src = url; }));
 async function _heroShow(st) {
     const gen = ++_heroGen;
     const t = _heroItems[_heroIdx]; if (!t) return;
@@ -2424,22 +2637,36 @@ async function _heroShow(st) {
     if (bg === undefined) {
         const meta = (await j(ckMeta(t.type, t.id)))?.meta;
         bg = ckBg(meta?.background) || t.backdrop || t.poster || '';
-        _heroBgCache.set(t.id, bg);
+        _heroBgCache.set(t.id, bg); _heroMeta.set(t.id, meta);
     }
     if (gen !== _heroGen) return;   // flipped again / list changed while the meta loaded
-    const sub = t.type === 'series' && cwChip(st, t) ? `Continue watching · ${cwChip(st, t)}` : 'Continue watching';
+    const bare = !$('hero').querySelector('.hero-bg');
+    if (!bare) await Promise.race([Promise.all([_heroReady(bg), Promise.resolve(_heroReady(/^tt\d+$/.test(t.id) ? `https://images.metahub.space/logo/medium/${t.id}/img` : '')).then(i => { if (i) _heroLogos.add(t.id); })]), new Promise(r => setTimeout(r, 6000))]);
+    if (gen !== _heroGen || !_heroItems.length) return;
+    const ep = t.type === 'series' ? currentEp(t.id, _heroMeta.get(t.id)) : null, chip = ep ? `S${ep.season} E${ep.episode}` : cwChip(st, t);
+    const sub = ['Continue Watching', chip, (ep?.name || '').replace(/</g, '&lt;')].filter(Boolean).join(' • ');   // which one it goes on with (AJ Dec 29)
     _paintHeroSlide($('hero'), st, t, bg, sub, _heroItems.length);
 }
+/** [FIX 6, Dec 31] a title whose logo is coming: its plain name stays out of sight from the start and shows only if the
+ *  logo fails (the img's own onerror) or is still not there after 1.5 s. Call with the logo <img>; the name is its next sibling. */
+function logoOrName(img) { const h = img?.nextElementSibling; if (!h) return; setTimeout(() => { if (img.isConnected && h.isConnected && !(img.complete && img.naturalWidth)) h.style.display = ''; }, 1500); }
+const _heroLogos = new Set(), _heroLogoIn = (id) => _heroLogos.has(id);   // logo already loaded: the plain name never flashes first
 function _paintHeroSlide(h, st, t, bg, sub, count) {
     if (!t || !bg) { h.classList.add('hidden'); return; }
     // no service on the account → tracker shell: More info only, no play button
-    h.innerHTML = `<div class="hero-bg" style="background-image:url('${bg}')"></div><div class="hero-fade"></div>
-        <div class="hero-body">${/^tt\d+$/.test(t.id) ? `<img class="hero-logo" alt="" src="https://images.metahub.space/logo/medium/${t.id}/img" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()">` : ''}<h2>${t.name || ''}</h2><div class="hero-sub">${sub}</div>
+    // THE BLINK (AJ Dec 29): the whole banner used to be wiped and drawn again from black. The old picture now
+    // stays underneath while the new one comes up over it; name and buttons change in the same moment.
+    const old = h.querySelector('.hero-bg.top'), under = old && old.style.backgroundImage;
+    const same = under && under.includes(bg);
+    h.innerHTML = `${under && !same ? `<div class="hero-bg under"></div>` : ''}<div class="hero-bg top${same ? ' still' : ''}" style="background-image:url('${bg}')"></div><div class="hero-fade"></div>
+        <div class="hero-body">${/^tt\d+$/.test(t.id) ? `<img class="hero-logo" alt="" src="https://images.metahub.space/logo/medium/${t.id}/img" onload="this.nextElementSibling.style.display='none'" onerror="this.nextElementSibling.style.display='';this.remove()">` : ''}<h2${/^tt\d+$/.test(t.id) ? ' style="display:none"' : ''}>${t.name || ''}</h2><div class="hero-sub">${sub}</div>
         <div class="hero-btns">${hasService() ? `<button class="primary">▶ ${(st.continue || []).some(x => x.id === t.id) ? 'Resume' : 'Watch'}</button>` : ''}
         <button class="ghost">More info</button></div></div>`
         // ‹ › manual flip over the art, like the TV pager's arrows (only when there IS a pager)
         + (count > 1 ? `<button class="ghost hero-arr" data-d="-1" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);z-index:3">‹</button>
         <button class="ghost hero-arr" data-d="1" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:3">›</button>` : '');
+    if (under && !same) h.querySelector('.hero-bg.under').style.backgroundImage = under;
+    logoOrName(h.querySelector('.hero-logo'));   // [FIX 6]
     h.classList.remove('hidden');
     const btns = h.querySelectorAll('.hero-btns button');
     const info = btns[btns.length - 1];
@@ -2455,29 +2682,53 @@ function _paintHeroSlide(h, st, t, bg, sub, count) {
         _heroShow(pstate());
     });
 }
+// "Continue Watching opens: Title page" (per profile): the show's page at the episode they're on, or the next one if
+// they finished it; a movie's page with its streams. Nothing starts by itself.
+async function titlePage(t) {
+    delete seasonPick[t.id];
+    await detail(t);
+}
+/** The episode this show goes on with: the one they're on, or the next one out once it's finished. */
+function currentEp(id, meta) {
+    // only a show THIS profile is really on: in its Continue Watching, or with episodes it has watched. A bare "last episode"
+    // marker is not enough -- old markers from another profile in the household were landing people on someone else's
+    // episode (AJ Dec 31: "it jumped down to where she was, I've never watched it")
+    const st0 = pstate();
+    if (!cwShown(st0).some(x => x.id === id) && !(st0.watchedIds || []).some(k => k.startsWith(id + ':'))) return null;
+    const at = resumeSpot(id, 'series', meta); if (at) return at.ep;
+    const [, s, e] = String((pstate().cwlast || {})[id] || '').split(':');
+    return s ? (meta?.videos || []).find(v => v.season == s && v.episode == e) || null : null;
+}
+let landT = 0;
+function landShow() { clearTimeout(landT); const b = $('detail-body'); if (b) b.style.opacity = ''; }
+/** Scroll the open show page to that episode and light it up. Stops the moment they scroll or click themselves. */
+function landOnEpisode(id) {
+    if (page !== 'detail' || cur?.imdb !== id) return landShow();
+    const ep = currentEp(id, cur.meta), sel = $('d-eps')?.querySelector('select'); if (!ep) return landShow();
+    if (sel && +sel.value !== ep.season && [...sel.options].some(o => +o.value === ep.season)) { sel.value = ep.season; sel.onchange(); }
+    // Play buttons on used to stay at the top; AJ Dec 31: "when I open a show I'm not scrolled down to the episode I'm on" -> lands on it in both modes
+    const sc = $('content'), till = Date.now() + 2500; let mine = true;
+    const stop = () => { mine = false; };
+    for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) sc.addEventListener(ev, stop, { once: true, passive: true });
+    let lastY = null;   // the spot has to hold still for two looks: pictures loading above move it
+    const go = () => { if (!mine || page !== 'detail' || cur?.imdb !== id || Date.now() > till) return landShow();
+        const el = $('d-eps')?.querySelector(`.ep[data-k="${id}:${ep.season}:${ep.episode}"]`);
+        if (el) { const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect(), y = Math.max(0, sc.scrollTop + a.top - b.top - (b.height - a.height) / 2);
+            if (Math.abs(sc.scrollTop - y) > 2) sc.scrollTop = y; if (Math.abs(sc.scrollTop - y) <= 2 && lastY !== null && Math.abs(lastY - y) <= 2) requestAnimationFrame(landShow); lastY = y; }   // shown only once it is really there (the page can be too short to reach it on the first try)
+        setTimeout(go, 120); };
+    go();
+}
 // hero Resume / CW: series jumps straight to the current episode's page (auto-plays the
 // top stream), movies play directly — same as the Firestick's resumeFromCw
 async function resumeTitle(t) {
-    const st = pstate();
-    const last = (st.cwlast || {})[t.id];
-    if (t.type === 'series' && last?.includes(':')) {
+    const mySeq = ++navSeq;
+    if (t.type === 'series' && (pstate().cwlast || {})[t.id]?.includes(':')) {
         const meta = await airShift((await j(ckMeta('series', t.id)))?.meta);
-        const [, s, e] = last.split(':');
-        const eps = (meta?.videos || []).filter(v => v.season > 0).sort((a, b) => a.season - b.season || a.episode - b.episode);
-        const out = (v) => !v.released || new Date(v.released) <= new Date();
-        const seen = (v) => (st.watchedIds || []).includes(`${t.id}:${v.season}:${v.episode}`);
-        const i = eps.findIndex(v => v.season == s && v.episode == e);
-        let ep = eps[i];
-        // finished that one: on to the next one out. Watching it again: right where they are. Nothing new: the show's page
-        if (ep && !out(ep)) ep = null;
-        else if (ep && seen(ep) && !replaying(st, t.id, last, last)) {
-            const after = eps.slice(i + 1);
-            if (!after.some(seen)) ep = after.find(out);
-        }
-        if (meta && ep) { episodePage({ id: t.id, type: 'series' }, meta, ep, true); return; }
+        if (mySeq !== navSeq) return;   // already went somewhere else
+        const at = meta && resumeSpot(t.id, 'series', meta);
+        if (at) { dismissNewEpsBadge(t.id, meta); episodePage({ id: t.id, type: 'series' }, meta, at.ep, true); return; }
     }
-    await detail(t);
-    if (t.type !== 'series') pickStream(t.id, t.name, true, { buttons: !listOn() });
+    await detail(t, false, t.type !== 'series');
 }
 /** Where Resume goes on: { ep, sid, pos } (pos in ms, 0 = from the start), or null when there is nothing to go on with. */
 function resumeSpot(id, type, meta) {
@@ -2506,12 +2757,29 @@ function resumeSpot(id, type, meta) {
 }
 let cwHolderEl = null;
 let top10HolderEl = null;   // Top 10 holder — Settings toggle empties/refills it in place (AJ Nov 15)
+/** Put a freshly made row where the old one is without a blink: posters already on screen keep their loaded picture,
+ *  the row keeps its scroll, and when nothing is different nothing is touched. */
+function swapRow(holder, next) {
+    const old = holder.querySelector('.strip'), neu = next.querySelector('.strip');
+    if (!old || !neu) { holder.replaceChildren(...next.childNodes); return; }
+    const was = new Map([...old.children].map(p => [p._ckT?.id, p]));
+    const look = (p) => p.outerHTML.replace(/ class="fd( in)?"/, '');
+    const list = [...neu.children].map(p => {
+        const o = was.get(p._ckT?.id); if (!o) return p;
+        if (look(o) === look(p)) return o;
+        const a = o.querySelector('img.fd.in'), b = p.querySelector('img.fd');
+        if (a && b && a.src === b.src) b.replaceWith(a);
+        return p;
+    });
+    if (list.length === old.children.length && list.every((p, i) => p === old.children[i])) return;
+    const x = old.scrollLeft;
+    old.replaceChildren(...list); old.scrollLeft = x;
+}
 function paintContinueRow() {
     if (!cwHolderEl || !cwHolderEl.isConnected) return;
     const st = pstate();
-    cwHolderEl.innerHTML = '';
     const cont = st.continue || [];
-    if (!cont.length || !hasService()) return;
+    if (!cont.length || !hasService()) { cwHolderEl.innerHTML = ''; return; }
     // CW order = newest of (your last watch, a new-episode air date).
     // A new episode bumps its show to the front THAT DAY like a touch — but anything you
     // actually watch after that outranks it, so the row keeps following real order
@@ -2522,11 +2790,15 @@ function paintContinueRow() {
     // (sort factored into cwSorted — shared with the hero banner; it loads the persisted
     // boosts, so the FIRST paint is already final order, not the second)
     const bumped = () => cwSorted(st);
-    const rowSig = () => bumped().map(t => t.id + ':' + (newEpCache[t.id] || 0)).join('|');
+    const rowSig = () => bumped().map(t => t.id + ':' + newEpShow(t.id)).join('|');
     const sig0 = rowSig();
-    if (sig0) addRow('Continue Watching', bumped().map(t => ({ ...t })),
-        (t) => ({ pct: pctOf(st, t), chip: cwChip(st, t), removable: !S.guest, newEps: newEpCache[t.id] || 0 }),
-        cwHolderEl);
+    const draw = () => {
+        const next = document.createElement('div');
+        if (bumped().length) addRow('Continue Watching', bumped().map(t => ({ ...t })),
+            (t) => ({ pct: pctOf(st, t), chip: cwChip(st, t), removable: !S.guest, newEps: newEpShow(t.id) }), next);
+        swapRow(cwHolderEl, next);
+    };
+    draw();
     // "+N new episodes" pass — recomputes counts + air boosts, then repaints ONLY if the
     // order or a badge actually changed (no flicker when nothing moved)
     (async () => {
@@ -2535,10 +2807,7 @@ function paintContinueRow() {
         saveCwBoosts();
         setTimeout(() => refreshEyes().catch(() => {}), 6000);
         if (rowSig() !== sig0 && cwHolderEl.isConnected) {
-            cwHolderEl.innerHTML = '';
-            if (bumped().length) addRow('Continue Watching', bumped().map(t => ({ ...t })),
-                (t) => ({ pct: pctOf(st, t), chip: cwChip(st, t), removable: !S.guest, newEps: newEpCache[t.id] || 0 }),
-                cwHolderEl);
+            draw();
             hero(st);   // banner follows the same order — its lastHeroKey guard makes this a no-op when #1 didn't move
         }
     })();
@@ -2559,6 +2828,7 @@ async function top10Row(holder) {
         if (tv[i]) mix.push(tv[i]);
     }
     const ten = mix.slice(0, 10);
+    if (!ten.length) holder.innerHTML = '';   // [FIX 5] nothing came: the held place goes
     if (!ten.length || !holder.isConnected) return;
     holder.innerHTML = '';
     const l = document.createElement('div'); l.className = 'row-label'; l.textContent = 'Top 10 Today';
@@ -2752,6 +3022,7 @@ function kidsSettings() {
     pick('Ask "Are you still watching?"', stillOpts(), stillEps(), n => SETPREF('stilleps', n));
     card.appendChild(toggleRow('Play Buttons Instead of Streams List', () => !listOn(), listFlip));
     pick('Continue Watching opens', CW_OPENS, !!PREF('cwtitle', false), v => SETPREF('cwtitle', v));
+    pick('Anime audio', ANIME_OPTS, animeAudio(), v => SETCHOSEN('animeaudio', v));
     card.appendChild(toggleRow('Subtitles', () => PREF('sublang', 'off') !== 'off', () => SETPREF('sublang', PREF('sublang', 'off') === 'off' ? 'en' : 'off')));
     pick('Subtitle size', [['Small', 0.8], ['Normal', 1], ['Large', 1.3], ['Huge', 1.6]], PREF('subscale', 1), v => SETPREF('subscale', v));
     const btns = document.createElement('div'); btns.className = 'ck-ask-btns';
@@ -2770,6 +3041,8 @@ async function kidsHome(rows) {
     const sw = document.createElement('button'); sw.className = 'ghost'; sw.textContent = 'Switch profile'; sw.onclick = () => profileManager();
     const set = document.createElement('button'); set.className = 'ghost'; set.textContent = 'Settings';
     set.onclick = () => pr?.pin ? kidPin(pr, 'change its settings', kidsSettings) : kidsSettings();   // the grown-up's card
+    if (pr?.pic) { const t = head.firstElementChild; t.textContent = pr.name || 'Kids'; t.style.cssText += ';display:flex;align-items:center;gap:.6rem';
+        const im = document.createElement('span'); im.style.cssText = 'width:2.2rem;height:2.2rem;flex:none'; paintAvatar(im, pr); t.prepend(im); }
     head.append(sin, set, sw); rows.appendChild(head);
     const results = document.createElement('div'); rows.appendChild(results);
     sin.oninput = () => { clearTimeout(sin._t); sin._t = setTimeout(async () => {
@@ -2796,7 +3069,9 @@ async function kidsHome(rows) {
         if (fresh.length >= 5) addRow(KID_ROWS[i][0], fresh, {}, holders[i]);
     }
 }
+let homeDrawn = '';
 async function home() {
+    homeDrawn = homeLook();
     const rows = document.querySelector('#view-home .rows');
     rows.innerHTML = '';
     lastHeroKey = '';
@@ -2814,6 +3089,8 @@ async function home() {
     // holder kept module-level so the Settings toggle can yank/repaint it live (AJ Nov 15
     // "it came back" — Home isn't rebuilt on nav, so OFF must bite the live DOM)
     top10HolderEl = document.createElement('div'); rows.appendChild(top10HolderEl);
+    // [FIX 5, Dec 31] its place is held from the start (label + gray tiles) so the rows under it do not jump down when it lands
+    if (PREF('top10', true)) top10HolderEl.innerHTML = `<div class="row-label">Top 10 Today</div><div class="strip top10">${'<div class="top10-cell"><div class="skel-tile"></div></div>'.repeat(6)}</div>`;
     top10Row(top10HolderEl);
     // rows land IN CATALOG ORDER via pre-placed slots (async fills used to append in
     // completion order — the board shuffled on every load and looked nothing like the TV).
@@ -2847,7 +3124,10 @@ async function home() {
     if (!S.guest && S.subKey && hasService()) {
         mlSlot();   // first strip keeps its spot right under For You
         j(`${SERVICE}/morelike/${encodeURIComponent(S.subKey)}/home.json?p=${encodeURIComponent(S.pid || '')}`).then(d => {
-            (d?.strips || []).slice(0, 5).forEach((stp, i) => {
+            // thumbs down = gone from here right away, watched or not: not what a row is based on, not in one
+            const no = (id) => ((pstate().ratings || {})[id] || {}).v === -1;
+            (d?.strips || []).filter(s => !(s.seed && no(s.seed))).map(s => ({ ...s, items: (s.items || []).filter(it => !no(it.id)) }))
+                .filter(s => s.items.length).slice(0, 5).forEach((stp, i) => {
                 const holder = mlHolders[i];
                 if (!holder || !stp?.items?.length) return;
                 const l = document.createElement('div'); l.className = 'row-label';
@@ -3036,7 +3316,10 @@ $('search').addEventListener('input', () => {
             const yr = x => parseInt(String(x || '').slice(0, 4)) || 0;
             const tm = (t?.results || []).map(r => ({ tmdb: r.id, type, name: r.title || r.name, poster: IMG(r.poster_path),
                 _y: yr(r.release_date || r.first_air_date), _v: r.vote_count || 0, _p: r.poster_path }));
-            if (!d?.metas?.length) return tm.slice(0, 25);
+            if (!d?.metas?.length) return tm.slice(0, 25).sort((a, b) => !a._p - !b._p);
+            // an entry with no picture is nearly always junk; its address looks fine and only fails when loaded, so try them all at once
+            const bare = new Set(), sure = new Set(), pics = d.metas.slice(0, 25).map(x => x.poster);
+            await Promise.race([new Promise(r => setTimeout(r, 600)), Promise.all(pics.map(u => u ? imgOk(u).then(ok => (ok ? sure : bare).add(u)) : 0))]);
             const base = d.metas.slice(0, 25).map(x => ({ id: x.id, type, name: x.name, poster: x.poster, _y: yr(x.releaseInfo || x.year) }));
             const words = nk(q).split(' ').filter(Boolean), qz = nk(q).replace(/ /g, ''),
                 has = x => { const n = nk(x.name); return words.every(w => n.includes(w)) || (qz.length >= 4 && n.replace(/ /g, '').includes(qz)); };
@@ -3047,7 +3330,8 @@ $('search').addEventListener('input', () => {
             // the name typed leads, then names that start with it, then ones that contain it; dashes and
             // spaces don't count, so "spiderman" finds Spider-Man first (AJ Dec 28)
             const place = x => { const z = nk(x.name).replace(/ /g, ''); return z === qz ? 0 : z.startsWith(qz) ? 1 : has(x) ? 2 : 3; };
-            base.sort((a, b) => place(a) - place(b));
+            const noPic = x => !x.poster || bare.has(x.poster) ? 1 : 0;   // last, whatever its name (same as Android)
+            base.sort((a, b) => noPic(a) - noPic(b) || place(a) - place(b));
             return base;
         };
         // scope-aware (AJ Oct 11 panels): a picked panel narrows the search to that type
@@ -3062,6 +3346,9 @@ $('search').addEventListener('input', () => {
             [s, m, people] = await Promise.all([hits('series', 'tv'), hits('movie', 'movie'), searchPeople(q)]);
         }
         if ($('search').value.trim() !== q) return;   // a later keystroke owns the box now
+        // same name twice (US and UK Ghosts): each says its year on the tile
+        for (const l of [s, m]) { const n = {}; for (const x of l) n[nk(x.name)] = (n[nk(x.name)] || 0) + 1;
+            for (const x of l) if (n[nk(x.name)] > 1 && x._y) x.tag = `${x.name} (${x._y})`; }
         holder.innerHTML = '';
         const addPeople = (people, title = 'People', holder = $('search-rows')) => {
             if (!people.length) return;
@@ -3126,7 +3413,7 @@ async function searchPeople(q) {
     const seen = new Set();
     return (d?.results || [])
         .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
-        .filter(p => p.name && !seen.has(p.name) && seen.add(p.name))
+        .filter(p => p.name && p.profile_path && !seen.has(p.name) && seen.add(p.name))   // no photo = not shown, same as the apps
         .slice(0, 8)
         .map(p => ({ id: p.id, name: p.name,
             photo: p.profile_path ? `https://image.tmdb.org/t/p/w185${p.profile_path}` : '',
@@ -3140,13 +3427,21 @@ function personCard(p) {
     return d;
 }
 // Stremio-style person page: who they are + what they've been in (acting or directing)
-async function personPage(p) {
+// the way back through actor pages and the titles opened from them: each step knows how to reopen the one before it
+let trail = [];
+function stepBack(fallback) { const f = trail.pop(); f ? f() : nav(fallback); }
+async function personPage(p, again) {
+    if (!again) {
+        if (page === 'detail' && cur?.t) { const t = cur.t, bk = detailBackTo; trail.push(() => detail(t, true).then(() => { detailBackTo = bk; })); }
+        else if (page !== 'person') { trail = []; const from = page; trail.push(() => nav(NAV_LISTS.includes(from) ? from : 'search')); }
+    }
+    lastPerson = p;
     nav('person');
     const body = $('person-body');
     body.innerHTML = `<button class="ghost small" id="person-back">‹ Back</button>
         <div class="person-head">${p.photo ? `<img src="${p.photo}">` : ''}<div><h2>${p.name}</h2><div class="muted">${p.role}</div></div></div>
         <div id="person-rows"><div class="ck-wait"><span class="ck-ring"></span></div></div>`;
-    $('person-back').onclick = () => nav('search');
+    $('person-back').onclick = () => stepBack('search');
     const c = await j(`https://api.themoviedb.org/3/person/${p.id}/combined_credits?api_key=${TMDB}`);
     const credits = [...(c?.cast || []), ...((c?.crew || []).filter(x => x.job === 'Director'))];
     const seen = new Set();
@@ -3171,31 +3466,36 @@ async function resolveImdb(t) {
 let cur = null;
 let detailBackTo = 'home';   // where ‹ Back on a detail page returns to (AJ Sep 26: from
                              // search it went Home instead of back to the results)
-async function detail(t) {
+let lastPerson = null;
+async function detail(t, again, autoplay = false) {
+    const back = again || page === 'episode';   // coming back keeps its spot; every other way in opens on the episode they're on (AJ Dec 29)
     if (kidProfile() && !kidAllowed(t)) return toast("That one isn't on a Kids profile");
-    const mySeq = navSeq;
+    const mySeq = ++navSeq;   // the newest tap wins: a slow title used to open over the one tapped after it
     const imdb = await resolveImdb(t);
-    if (!imdb) return;
+    if (mySeq !== navSeq) return;
+    if (!imdb) return toast("Couldn't open that one, there's no page for it yet");
     let meta = await airShift((await j(ckMeta(t.type, imdb)))?.meta);
     // a failed meta used to be a silent dead click: try once more before giving up
     if (!meta && mySeq === navSeq) { await new Promise(r => setTimeout(r, 700)); meta = await airShift((await j(ckMeta(t.type, imdb)))?.meta); }
-    if (!meta) return;
-    if (mySeq !== navSeq) return;   // you already went somewhere else while this loaded
+    if (mySeq !== navSeq) return;
+    if (!meta) return toast("Couldn't open that one, try again in a moment");   // you already went somewhere else while this loaded
     // remember the list we came FROM (home/search/discover/library) so Back returns there
     // with its results intact — but not detail/episode/person, which aren't return targets
-    if (['home', 'search', 'discover', 'library', 'livetv'].includes(page)) detailBackTo = page;
-    const fromEp = page === 'episode';   // back from an episode keeps its own spot
+    if (['home', 'search', 'discover', 'library', 'livetv'].includes(page)) { detailBackTo = page; if (!again) trail = []; }
+    if (page === 'person' && lastPerson && !again) { const who = lastPerson; trail.push(() => personPage(who, true)); }
     cur = { imdb, type: t.type, meta, t: { ...t, id: imdb } };
-    if (!fromEp && t.type === 'series' && currentEp(imdb, meta)) { const db = $('detail-body'); if (db) db.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 900); } else if (!fromEp) landShow();
+    // a show opens ALREADY on the episode they're on (AJ Dec 31: "it's at the top then jumps down"): the page stays
+    // unseen for the moment it takes to place it; landOnEpisode (or the 900 ms cap) shows it
+    if (!back && t.type === 'series' && currentEp(imdb, meta)) { $('detail-body').style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 900); }
+    else if (!(back && !again)) landShow();   // back from an episode: the Back button holds it hidden until it is placed
     dismissNewEpsBadge(imdb, meta);   // opening the show clears its "+N" badge everywhere
     nav('detail');
     $('detail-backdrop').style.backgroundImage = meta.background ? `url('${ckBg(meta.background)}')` : '';
     const st = pstate();
-    const moviePct = t.type === 'movie' ? pctOf(st, { id: imdb }) : 0;
     const b = $('detail-body');
     b.innerHTML = `<div class="d-head"><img class="d-poster" alt="" src="${meta.poster || t.poster || ''}" onerror="this.style.visibility='hidden'">
-        <div>${meta.logo ? `<img class="d-logo" alt="" src="${meta.logo}" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()">` : ''}<h2>${meta.name}</h2>
-        <div class="d-meta">${meta.year || ''}${meta.runtime ? ' · ' + meta.runtime : ''} · ⭐ ${meta.imdbRating || '—'}${(meta.genres || []).length ? ' · ' + meta.genres.slice(0, 3).join(', ') : ''}</div>
+        <div>${meta.logo ? `<img class="d-logo" alt="" src="${meta.logo}" onload="this.nextElementSibling.style.display='none'" onerror="this.nextElementSibling.style.display='';this.remove()">` : ''}<h2${meta.logo ? ' style="display:none"' : ''}>${meta.name}</h2>
+        <div class="d-meta">${[relDay(meta) || meta.year || meta.releaseInfo, meta.runtime, '⭐ ' + (meta.imdbRating || '—')].filter(Boolean).join(' · ')}${(meta.genres || []).length ? ' · ' + meta.genres.slice(0, 3).join(', ') : ''}</div>
         <div class="d-desc">${meta.description || ''}</div>
         <div class="d-btns">
           <button class="primary pbtn hidden" id="d-resume"></button>
@@ -3210,14 +3510,15 @@ async function detail(t) {
         <div id="d-cast" class="cast-row"></div>
         <div id="d-wtw" class="wtw"></div>
         </div></div>
-        <div id="d-morelike"></div>
-        <div id="d-eps"></div><div id="d-streams" class="streams"></div>`;
+        <div id="d-eps"></div><div id="d-streams" class="streams"></div>
+        <div id="d-morelike"></div>`;
+    logoOrName(b.querySelector('.d-logo'));   // [FIX 6, Dec 31] the plain name shows only if the logo fails or is not there after 1.5 s
     // More Like This (Dec 6): personalized row from the server's TMDB graph — same card
     // rendering as every other strip; label carries the purple accent like the TV app.
     (async () => {
         if (S.guest || !S.subKey || !hasService()) return;
         const d = await j(`${SERVICE}/morelike/${encodeURIComponent(S.subKey)}/${imdb}.json?p=${encodeURIComponent(S.pid || '')}`).catch(() => null);
-        const items = (d?.items || []).slice(0, 30);
+        const items = d?.items || [];
         const holder = $('d-morelike');
         if (!items.length || !holder || cur?.imdb !== imdb) return;   // stale fetch after nav = skip
         const l = document.createElement('div'); l.className = 'row-label';
@@ -3251,8 +3552,10 @@ async function detail(t) {
         $('d-up').innerHTML = rv === 1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M1,21h4V9H1V21zM23,10c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.59,7.59C7.22,7.95 7,8.45 7,9v10c0,1.1 0.9,2 2,2h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05c0.09,-0.23 0.14,-0.47 0.14,-0.73V10z"/></svg> Liked' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M9,21h9c0.83,0 1.54,-0.5 1.84,-1.22l3.02,-7.05C22.95,12.5 23,12.26 23,12v-2c0,-1.1 -0.9,-2 -2,-2h-6.31l0.95,-4.57 0.03,-0.32c0,-0.41 -0.17,-0.79 -0.44,-1.06L14.17,1 7.58,7.59C7.22,7.95 7,8.45 7,9v10C7,20.1 7.9,21 9,21zM9,9l4.34,-4.34L12,10h9v2l-3,7H9V9zM1,9h4v12H1z"/></svg>';
         $('d-down').innerHTML = rv === -1 ? '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.59,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM19,3v12h4V3H19z"/></svg> Not for me' : '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M15,3H6C5.17,3 4.46,3.5 4.16,4.22l-3.02,7.05C1.05,11.5 1,11.74 1,12v2c0,1.1 0.9,2 2,2h6.31l-0.95,4.57 -0.03,0.32c0,0.41 0.17,0.79 0.44,1.06L9.83,23l6.58,-6.59C16.78,16.05 17,15.55 17,15V5C17,3.9 16.1,3 15,3zM15,15l-4.34,4.34L12,14H3v-2l3,-7h9V15zM19,3h4v12h-4z"/></svg>';
     };
-    $('d-list').onclick = () => { if (S.guest) return gate('My List syncs across your devices with a free account.'); toggleList(tt); paintBtns(); };
-    $('d-watched').onclick = () => { if (S.guest) return gate('Watch history syncs across your devices with a free account.'); toggleWatchedTitle(tt); paintBtns(); paintPlay(); };
+    $('d-list').onclick = () => { if (S.guest) return gate('My List syncs across your devices with a free account.'); const add = $('d-list').textContent.startsWith('+');
+        if ((pstate().watchlist || []).some(x => x.id === imdb) !== add) toggleList(tt); paintBtns(); };   // does what the button says, even if another device just did it
+    $('d-watched').onclick = () => { if (S.guest) return gate('Watch history syncs across your devices with a free account.'); const st = pstate(), on = (st.watchedIds || []).includes(imdb) && !eyeOff(st, imdb);
+        if (($('d-watched').textContent === 'Watched') === on) toggleWatchedTitle(tt); paintBtns(); paintPlay(); };
     $('d-up').onclick = () => { if (S.guest) return gate('Ratings shape your For You with a free account.'); setRating(imdb, 1); paintBtns(); };
     $('d-down').onclick = () => { if (S.guest) return gate('Ratings shape your For You with a free account.'); setRating(imdb, -1); paintBtns(); };
     paintBtns();
@@ -3279,13 +3582,13 @@ async function detail(t) {
         // AJ Sep 27: no Play gate on movies — the stream list loads inline the moment the
         // page opens (Stremio behavior, same as episode pages). Clicking a stream resumes
         // from the saved position; the Resume/CW hero path still auto-plays the top stream.
-        if (hasService()) pickStream(imdb, meta.name, false, { buttons: !listOn() });
+        if (hasService()) pickStream(imdb, meta.name, autoplay, { buttons: !listOn() });
         // Download entry point right on the page (AJ: "no download option in desktop") —
         // a movie poster auto-plays the first stream, so the per-stream ⬇ was never seen.
         // This resolves the best stream, then runs the same lean-pick download flow.
         if (hasService() && ck.dlStart) $('d-download')?.addEventListener('click', () => downloadFor(imdb, meta.name, meta));
     }
-    else { seasons(meta); if (!fromEp) landOnEpisode(imdb); }   // back from an episode: its Back button shows the page once it is placed
+    else { if (!back) delete seasonPick[imdb]; seasons(meta); if (!back) landOnEpisode(imdb); }
 }
 /** Nothing to resume: what ▶ Play starts. A movie that's out, or the first episode they haven't seen. */
 function firstPlay(st, id, type, meta) {
@@ -3328,35 +3631,6 @@ async function whereToWatch(imdb, type) {
     holder.innerHTML = html ? `<div class="wtw-kind" style="margin-top:0">Where to watch</div>` + html : '';
 }
 const seasonPick = {};   // imdb -> season last browsed this session
-/** The episode this show goes on with: the one they're on, or the next one out once it's finished. */
-function currentEp(id, meta) {
-    // only a show THIS profile is really on (in its Continue Watching, or with episodes it has watched): old markers left by
-    // another profile in the household were landing people on someone else's episode (AJ Dec 31)
-    const st0 = pstate();
-    if (!cwShown(st0).some(x => x.id === id) && !(st0.watchedIds || []).some(k => k.startsWith(id + ':'))) return null;
-    const at = resumeSpot(id, 'series', meta); if (at && at.ep) return at.ep;
-    const [, sn, en] = String((pstate().cwlast || {})[id] || '').split(':');
-    return sn ? (meta?.videos || []).find(v => v.season == sn && v.episode == en) || null : null;
-}
-let landT = 0;
-function landShow() { clearTimeout(landT); const b = $('detail-body'); if (b) b.style.opacity = ''; }
-/** A show opens ALREADY on the episode they're on (AJ Dec 31, same as the website): the page stays unseen for the moment it
- *  takes to place it, and stops following the moment they scroll or click themselves. */
-function landOnEpisode(id) {
-    if (page !== 'detail' || cur?.imdb !== id) return landShow();
-    const ep = currentEp(id, cur.meta), sel = $('d-eps')?.querySelector('select'); if (!ep) return landShow();
-    if (sel && +sel.value !== ep.season && [...sel.options].some(o => +o.value === ep.season)) { sel.value = ep.season; sel.onchange(); }
-    const sc = $('content'), till = Date.now() + 2500; let mine = true, lastY = null;
-    const stop = () => { mine = false; landShow(); };
-    for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) sc.addEventListener(ev, stop, { once: true, passive: true });
-    const go = () => { if (!mine || page !== 'detail' || cur?.imdb !== id || Date.now() > till) return landShow();
-        const el = $('d-eps')?.querySelector(`.ep[data-k="${id}:${ep.season}:${ep.episode}"]`);
-        if (el) { const a = el.getBoundingClientRect(), b = sc.getBoundingClientRect(), y = Math.max(0, sc.scrollTop + a.top - b.top - (b.height - a.height) / 2);
-            if (Math.abs(sc.scrollTop - y) > 2) sc.scrollTop = y;
-            if (Math.abs(sc.scrollTop - y) <= 2 && lastY !== null && Math.abs(lastY - y) <= 2) requestAnimationFrame(landShow); lastY = y; }
-        setTimeout(go, 120); };
-    go();
-}
 function seasons(meta) {
     const eps = (meta.videos || []).filter(v => v.season > 0);
     const ss = [...new Set(eps.map(e => e.season))].sort((a, b) => a - b);
@@ -3377,8 +3651,9 @@ function seasons(meta) {
             if (on && !w.has(k)) { st.watchedIds.push(k); st.addedTs = stamp(st.addedTs, k); st.addedTs = stamp(st.addedTs, 'wt:' + k); }
             if (!on) st.removedTs = stamp(st.removedTs, 'wt:' + k);
         }
-        if (!on) { const off = new Set(ids); st.watchedIds = st.watchedIds.filter(k => !off.has(k)); }
-        epsChanged(cur.imdb); pushAccount(); paint(+sel.value);
+        if (!on) { const off = new Set(ids); st.watchedIds = st.watchedIds.filter(k => !off.has(k)); showNotFinished(st, cur.imdb); }
+        if (on) finishedByMarks(cur.imdb, meta, eps);
+        epsChanged(cur.imdb); pushAccount(); paint(+sel.value); try { titleRepaint && titleRepaint(); } catch {}
     };
     bar.append(lbl, sel, all);
     const list = document.createElement('div');
@@ -3389,26 +3664,29 @@ function seasons(meta) {
         const watched = new Set(st.watchedIds || []);
         const doBlur = PREF('blur', false);
         list.innerHTML = ''; paintAll();
+        const nowEp = S.guest ? null : currentEp(cur.imdb, meta), nowKey = nowEp ? `${cur.imdb}:${nowEp.season}:${nowEp.episode}` : '';
         for (const e of eps.filter(x => x.season === sn).sort((a, b) => a.episode - b.episode)) {
             const key = `${cur.imdb}:${e.season}:${e.episode}`;
             const [p, d] = String(pos[key] || '').split('|').map(Number);
             const pct = d > 0 ? Math.round(100 * p / d) : 0;
             const seen = watched.has(key);
             const aired = !e.released || new Date(e.released) <= new Date();
-            const el = document.createElement('div'); el.className = 'ep'; el.dataset.k = `${cur.imdb}:${e.season}:${e.episode}`;
+            const el = document.createElement('div'); el.className = 'ep' + (key === nowKey ? ' now' : ''); el.dataset.k = key;
             el.style.opacity = aired ? 1 : .45;
             el.innerHTML = `<div class="ep-thumb">
                   <img loading="lazy" src="${e.thumbnail || ''}" class="${doBlur && !seen && aired ? 'blur' : ''}">
                   ${seen ? '<div class="seen"></div>' : ''}
                   ${pct > 0 ? `<div class="ebar"><div style="width:${pct}%"></div></div>` : ''}
                 </div>
-                <div class="et"><b>${e.episode}. ${e.name || ''}</b><span>${(e.released || '').slice(0, 10)}${aired ? '' : ' · not aired'}</span>
+                <div class="et"><b>${e.episode}. ${e.name || ''}</b><span>${airDay(e.released)}${aired || noDate(e.released) ? '' : ' · not aired'}</span>
                 ${e.overview && !(doBlur && !seen) ? `<div class="ep-desc">${e.overview}</div>` : ''}</div>
                 ${aired && hasService() && ck.dlStart ? `<button class="ep-eye ep-dl" title="Download for offline">⬇</button>` : ''}
                 <button class="ep-eye" title="${seen ? 'Watched — click to unmark' : 'Mark episode watched'}"><i class="eye-i${seen ? ' on' : ''}"></i></button>`;
             // Stremio-style: the episode click opens its own PAGE (facts + streams filling
             // in) — never a toast-and-wait, never streams dumped at the page bottom
-            el.onclick = () => aired && episodePage(cur.t, meta, e);   // a click opens the episode's page, never plays: Play / Resume and Start from beginning are there (AJ Dec 30)
+            // ("Clicking an episode: Plays it" starts the first stream; the streams are in the hold menu then)
+            const plays = () => false;   // a click opens the episode's page: with Play buttons on, Play / Resume and Start from beginning are there (AJ Dec 30)
+            el.onclick = () => { if (!aired) return; epFromList = plays(); episodePage(cur.t, meta, e, epFromList); };
             // hold / right-click an episode: the same two choices as the apps
             const epMenu = () => {
                 if (S.guest) return gate('Track watched episodes with a free account.');
@@ -3438,14 +3716,23 @@ function seasons(meta) {
     // open on the season you're currently in (cwlast — synced from every device)
     const last = (pstate().cwlast || {})[cur.imdb];
     // the season you were just browsing wins (Back from an episode used to reset to Season 1)
-    const startSn = seasonPick[cur.imdb] ?? (last ? currentEp(cur.imdb, meta)?.season ?? ss[0] : ss[0]);
+    const startSn = seasonPick[cur.imdb] ?? (last ? currentEp(cur.imdb, meta)?.season ?? ss[0] : ss[0]);   // someone else's leftover marker no longer picks the season either
     sel.value = ss.includes(startSn) ? startSn : ss[0];
     sel.onchange = () => { seasonPick[cur.imdb] = +sel.value; paint(+sel.value); };
     paint(+sel.value);
     epRepaint = () => { if (list.isConnected && list.offsetParent) { paint(+sel.value); } };
     // metahub-404 fallback (Sep 13, Bleach TYBW): paint first, then swap in TMDB stills if
     // metahub has none for this show, and repaint the open season in place
-    fixEpThumbs(meta).then(ch => { if (ch) paint(+sel.value); }).catch(() => {});
+    // [FIX 7, Dec 31] the list is NOT rebuilt (that was a black flash ~1.3 s after the page opened): each picture is
+    // changed where it is. One already on screen is swapped once the new one has loaded; an empty one just gets its address.
+    fixEpThumbs(meta).then(ch => { if (!ch || !list.isConnected) return;
+        for (const el of list.querySelectorAll('.ep[data-k]')) {
+            const [, s, n] = el.dataset.k.split(':'), e = eps.find(x => x.season == s && x.episode == n), im = el.querySelector('.ep-thumb img'), u = e?.thumbnail;
+            if (!u || !im || im.getAttribute('src') === u) continue;
+            if (im.complete && im.naturalWidth) { const pre = new Image(); pre.onload = () => { if (im.isConnected) im.src = u; }; pre.src = u; }
+            else im.src = u;
+        }
+    }).catch(() => {});
 }
 
 /** Probe one metahub episode still; on a miss swap ALL episode thumbnails to TMDB stills.
@@ -3476,8 +3763,10 @@ async function fixEpThumbs(meta) {
         if (!tv) return false;
         const show = await j(`https://api.themoviedb.org/3/tv/${tv}?api_key=${TMDB}`);
         const flat = [];
-        for (const s of (show?.seasons || []).filter(s => s.season_number > 0)) {
-            const sj = await j(`https://api.themoviedb.org/3/tv/${tv}/season/${s.season_number}?api_key=${TMDB}`);
+        // [FIX 7] the seasons are asked for six at a time (they were asked one after another), kept in season order
+        const sns = (show?.seasons || []).filter(s => s.season_number > 0), got = [];
+        for (let i = 0; i < sns.length; i += 6) got.push(...await Promise.all(sns.slice(i, i + 6).map(s => j(`https://api.themoviedb.org/3/tv/${tv}/season/${s.season_number}?api_key=${TMDB}`).catch(() => null))));
+        for (const sj of got) {
             for (const e of (sj?.episodes || []))
                 flat.push({ date: e.air_date || '', name: (e.name || '').trim().toLowerCase(),
                             still: e.still_path ? `https://image.tmdb.org/t/p/w500${e.still_path}` : '' });
@@ -3500,81 +3789,135 @@ async function fixEpThumbs(meta) {
     } catch (_) { return false; }
 }
 
+// an episode or a season was un-marked: the show isn't all watched any more, so its own mark comes off
+// too. Every other episode keeps its mark.
+function showNotFinished(st, id) {
+    if (!(st.watchedIds || []).includes(id)) return;
+    const at = (st.addedTs || {})['wt:' + id];   // episodes it added? remember its time (see markShowEpisodes)
+    if (at && st.watchedIds.some(x => x.startsWith(id + ':') && st.addedTs['wt:' + x] === at)) st.addedTs['sm:' + id] = at;
+    st.watchedIds = st.watchedIds.filter(x => x !== id); st.watchedTitles = (st.watchedTitles || []).filter(x => x.id !== id);
+    st.removedTs = stamp(st.removedTs, 'wt:' + id);
+    repaintBadges();
+}
 // per-episode watched toggle (eye button — same as the phone/Firestick)
 function toggleEpWatched(key) {
     const st = pstate(); st.watchedIds = st.watchedIds || [];
     const i = st.watchedIds.indexOf(key);
-    if (i >= 0) { st.watchedIds.splice(i, 1); st.removedTs = stamp(st.removedTs, 'wt:' + key); }
+    if (i >= 0) { st.watchedIds.splice(i, 1); st.removedTs = stamp(st.removedTs, 'wt:' + key); showNotFinished(st, key.split(':')[0]); }
     else { st.watchedIds.push(key); st.addedTs = stamp(st.addedTs, key); st.addedTs = stamp(st.addedTs, 'wt:' + key); }
-    epsChanged(key.split(':')[0]);
+    const show = key.split(':')[0];
+    if (i < 0 && cur?.imdb === show && cur.meta) finishedByMarks(show, cur.meta, (cur.meta.videos || []).filter(v => v.season > 0));
+    epsChanged(show);
     pushAccount();
 }
 
 // ---------- episode page (Stremio-style, mirrors the TV app's showEpisodeDetail) ----------
 let epPollToken = 0;
+let epFromList = false, epDirect = false;   // playing straight from the show's list: closing the player lands back in the list
+let epFromY = 0, epCame = null;   // epCame: the episode opened from the show's list, and how things stood then
+// Back from an episode returns to where you were in the list. The rows above it (More Like This, the
+// episodes) land one by one, so hold the spot until the page is tall enough, or until you scroll yourself.
+function backToEpisodes(y) {
+    if (!(y > 0) || page !== 'detail') return landShow();
+    const sc = $('content'), id = cur?.imdb, till = Date.now() + 4000; let mine = true;
+    const stop = () => { mine = false; };
+    for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) sc.addEventListener(ev, stop, { once: true, passive: true });
+    let held = 0;   // the list is rebuilt a beat after the page comes back: it has to be on the spot two looks running
+    const go = () => { if (!mine || page !== 'detail' || cur?.imdb !== id || Date.now() > till) return landShow();
+        const was = Math.abs(sc.scrollTop - y) <= 2;
+        if (!was) sc.scrollTop = y;
+        held = was ? held + 1 : 0;
+        if (held >= 2) requestAnimationFrame(landShow);
+        setTimeout(go, 120); };
+    go();
+}
 async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forceList = false) {
     const noList = !listOn() && !forceList;   // Settings: Play buttons instead of the stream list
     seasonPick[meta.id] = ep.season;
     cur = { imdb: meta.id, type: 'series', meta, t: { ...t, id: meta.id } };
     const sid = `${meta.id}:${ep.season}:${ep.episode}`;
     const label = `${meta.name} S${ep.season}E${ep.episode}`;
-    const epY0 = page === 'detail' ? ($('content')?.scrollTop || 0) : 0;   // where the list was, for Back
+    const seenNow = () => (pstate().watchedIds || []).includes(sid);
+    if (page !== 'episode') { epDirect = autoplay; epFromList = false; }
+    if (page === 'detail') { epFromY = $('content').scrollTop; epCame = { sid, seen: seenNow(), last: (pstate().cwlast || {})[meta.id] }; }
+    else if (page !== 'episode') { epFromY = 0; epCame = null; }
+    if (NAV_LISTS.includes(page)) { detailBackTo = page; trail = []; }   // straight in from Continue Watching: Back, Back lands there again
     nav('episode');
-    {   // the background fades in once it has loaded
+    {   // the background fades in once it has actually loaded (no pop-in); same picture as last time stays put
         const bd = $('episode-backdrop'), u = (meta.background || ep.thumbnail || meta.poster) ? (ckBg(meta.background) || ep.thumbnail || meta.poster) : '';
         if (bd.dataset.u !== u) { bd.dataset.u = u; bd.classList.remove('in'); bd.style.backgroundImage = '';
             if (u) { const im = new Image(); const show = () => { if (bd.dataset.u !== u) return; bd.style.backgroundImage = `url('${u}')`; bd.classList.add('in'); };
                 im.onload = show; im.onerror = show; im.src = u; } }
     }
-    // Back: the list comes back hidden and shows only once it is where they were (no top-then-jump)
+    // Back: the list exactly as it was. Watched on in the meantime (finished it, or went on to the next)? Then the episode they're on now.
     $('ep-back').onclick = () => {
-        const b0 = $('detail-body'); if (b0 && epY0 > 0) { b0.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 1200); }
-        const id = meta.id;
-        Promise.resolve(detail(cur.t)).then(() => {
-            if (!(epY0 > 0) || page !== 'detail') return landShow();
-            const sc = $('content'), till = Date.now() + 4000; let mine = true, held = 0;
-            const stop = () => { mine = false; };
-            for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) sc.addEventListener(ev, stop, { once: true, passive: true });
-            const go = () => { if (!mine || page !== 'detail' || cur?.imdb !== id || Date.now() > till) return landShow();
-                const was = Math.abs(sc.scrollTop - epY0) <= 2; if (!was) sc.scrollTop = epY0; held = was ? held + 1 : 0;
-                if (held >= 2) requestAnimationFrame(landShow);
-                setTimeout(go, 120); };
-            go();
-        });
+        const y = epFromY, c = epCame, last = (pstate().cwlast || {})[meta.id], id = meta.id;
+        const on = !c || (last && last !== c.sid && last !== c.last) || (!c.seen && (pstate().watchedIds || []).includes(c.sid));
+        if (on) delete seasonPick[id];
+        const pr = detail(cur.t);
+        // the list is rebuilt on the way back: keep it out of sight until it is back where they were, not top-then-jump (AJ Dec 31)
+        const b0 = $('detail-body'); if (b0) { b0.style.opacity = '0'; clearTimeout(landT); landT = setTimeout(landShow, 1200); }   // it is not on screen yet; it comes on already hidden
+        pr.then(() => { return on && currentEp(id, cur?.meta) ? landOnEpisode(id) : backToEpisodes(y); });
     };
     const body = $('episode-body');
     const st = pstate();
-    const [p, d] = String((st.positions || {})[sid] || '').split('|').map(Number);
-    const resumePct = p > 60000 && d > 0 ? Math.round(100 * p / d) : 0;
     // logo (or name) big, then "year · SxxEyy · air date · name", resume %, description,
     // Mark watched, then the streams strip filling in
     // Play buttons on: nothing but Play sat under the text with half the page empty (AJ Dec 31) -> the episode's picture
     // beside it, its name big, Play / Start from beginning / Mark watched in one row, the block a little lower
-    body.classList.add('ep-pb'); body.classList.remove('ep-list');   // same page with the stream list on (AJ Dec 31): the list sits under the header
+    body.classList.add('ep-pb'); body.classList.remove('ep-list');   // ONE layout (AJ Dec 31): the setting off looks exactly like 'Stream list' picked from Play -- same picture, same slim stream rows   // "Stream list" picked from Play keeps the page exactly where it was: same picture size and spot, the list appears under it   // same page with the stream list on (AJ Dec 31: "do it with the streams list too"): the list sits under the header
     body.innerHTML = `<div class="ep-head">
-        ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" onload="this.classList.add('in')" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" alt=""
-            onerror="if (this.dataset.small && this.src !== this.dataset.small) { this.src = this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
+        ${ep.thumbnail ? `<div class="ep-still"><img id="ep-still-img" onload="this.classList.add('in')" data-small="${String(ep.thumbnail).replace(/"/g, '&quot;')}" data-big="${String(ep.thumbnail).replace('/medium_landscape/', '/original_untouched/').replace(/"/g, '&quot;')}" src="${String(ep.thumbnail).replace(/"/g, '&quot;')}" alt=""
+            onerror="if (!this.dataset.fb && this.dataset.big && this.dataset.big !== this.dataset.small) { this.dataset.fb = '1'; this.src = this.src === this.dataset.small ? this.dataset.big : this.dataset.small; } else { this.parentElement.remove(); }"></div>` : ''}
         <div class="ep-left">
         ${meta.logo ? `<img class="ep-logo" src="${meta.logo}">` : `<h2>${meta.name}</h2>`}
         ${ep.name ? `<div class="ep-name">${ep.name}</div>` : ''}
         <div class="ep-facts">${[meta.year, `S${ep.season} E${ep.episode}`,
-            (ep.released || '').slice(0, 10)].filter(Boolean).join('  ·  ')}</div>
-        ${resumePct > 0 ? `<div class="ep-resume">Resume from ${resumePct}%</div>` : ''}
-        ${ep.overview || ep.description ? `<div class="d-desc" style="margin:.5rem 0">${ep.overview || ep.description || ''}</div>` : ''}
+            airDay(ep.released)].filter(Boolean).join('  ·  ')}</div>
+        <div class="ep-resume" id="ep-resume"></div>
+        ${ep.overview || ep.description ? `<div class="d-desc ep-desc-c" style="margin:.5rem 0">${ep.overview || ep.description || ''}</div>` : ''}
         <div class="d-btns" style="margin:.2rem 0 .6rem"><button class="primary pbtn hidden" id="ep-play"></button><button class="ghost rbtn hidden" id="ep-restart">${RESTART_FACE}</button><button class="ghost rbtn" id="ep-watched"></button></div>
         </div></div>
         <div class="row-label${noList ? ' hidden' : ''}" id="ep-sl">Streams</div>
         <div class="muted" id="ep-note">Finding streams…</div>
         <div id="ep-streams" class="streams"></div>`;
+    {   // [FIX 9, Dec 31] phones: a long description is cut to 4 lines with "more" (CSS does the cut, only under 640px), so Play sits higher
+        const d = body.querySelector('.ep-desc-c');
+        if (d && d.scrollHeight > d.clientHeight + 4) { const m = document.createElement('button'); m.type = 'button'; m.className = 'ep-more'; m.textContent = 'more';
+            m.onclick = () => { m.textContent = d.classList.toggle('open') ? 'less' : 'more'; }; d.after(m); }
+    }
+    {   // the picture is there at once: the list's small one (already loaded) shows first, the sharp one loads out of sight
+        // and takes its place when it is ready. Another episode opened meanwhile = this card is gone, nothing is swapped.
+        const im = $('ep-still-img'), big = im && im.dataset.big;
+        if (im && im.complete && im.naturalWidth) im.classList.add('in');   // already in hand from the list: on screen with the page, no fade from empty
+        if (im && big && big !== im.dataset.small) {
+            const pre = new Image();
+            // AJ Dec 31: "the picture is there but then blinks in" -- changing src made the card go empty for a moment while
+            // the big file decoded. The sharp one is now decoded out of sight and laid OVER the small one, fading in on top.
+            pre.alt = ''; pre.className = 'ep-still-big';
+            pre.onload = async () => {
+                try { if (pre.decode) await pre.decode(); } catch {}
+                if (!im.isConnected || $('ep-still-img') !== im || im.dataset.fb) return;
+                if (im.classList.contains('blur')) pre.classList.add('blur');
+                im.parentElement.appendChild(pre);
+                requestAnimationFrame(() => requestAnimationFrame(() => pre.classList.add('in')));
+            };
+            pre.src = big;
+        }
+    }
     const paintWt = () => {
         const [p, d] = String((pstate().positions || {})[sid] || '').split('|').map(Number);
+        const pct = p > 60000 && d > 0 ? Math.round(100 * p / d) : 0;
+        $('ep-resume').textContent = pct > 0 && pct < 97 ? `Resume from ${pct}%` : '';
+        $('ep-resume').hidden = !$('ep-resume').textContent;
         const rp = p > 60000 && d > 0 && p / d < 0.92;
         if ($('ep-play') && !$('ep-play').classList.contains('off')) { playFace($('ep-play'), !!rp, rp ? `from ${fmt(p / 1000)}` : ''); $('ep-restart').classList.toggle('hidden', !rp || $('ep-play').classList.contains('hidden')); }
         $('ep-watched').textContent = (pstate().watchedIds || []).includes(sid) ? 'Watched' : 'Mark watched';
-        if ($('ep-still-img')) $('ep-still-img').classList.toggle('blur', PREF('blur', false) && !(pstate().watchedIds || []).includes(sid));
+        // Settings: Blur unwatched episode images -> the big picture is blurred until the episode is watched, like the list
+        document.querySelectorAll('#ep-still-img, .ep-still-big').forEach(x => x.classList.toggle('blur', PREF('blur', false) && !(pstate().watchedIds || []).includes(sid)));
     };
-    const wt = $('ep-watched');
     titleRepaint = () => { if (page === 'episode' && cur?.imdb === meta.id && $('ep-watched') === wt) paintWt(); };   // back from the player, or another device
+    const wt = $('ep-watched');
     $('ep-watched').onclick = () => { if (S.guest) return gate('Track watched episodes with a free account.'); toggleEpWatched(sid); paintWt(); };
     paintWt();
     if (!hasService()) { $('ep-note').textContent = 'Streams need a connected account.'; return; }
@@ -3583,25 +3926,28 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
     const token = ++epPollToken;
     // Play buttons on: Play / Resume is there at once; a press before the streams are in plays as soon as they are (AJ Dec 30)
     let epWant = null;
-    const epNoPlay = (why) => { const b = $('ep-play'), shown = b && !b.classList.contains('hidden');   // already showing: goes grey and says why, no vanish-then-banner (AJ Dec 31)
+    // Play was already showing and there turns out to be nothing to play: it does not vanish with a banner popping in under
+    // it (AJ Dec 31) -- the button itself goes grey and says why. A plan card still replaces it.
+    const epNoPlay = (why) => { const b = $('ep-play'), shown = b && !b.classList.contains('hidden');
         $('ep-restart')?.classList.add('hidden'); $('ep-restart')?.classList.remove('wait');
         if (b && shown && why) { b.classList.remove('wait'); b.classList.add('off'); b.onclick = null; b.innerHTML = `<span class="pb-x"><span>${why}</span></span>`; }
         else if (b) { b.classList.add('hidden'); b.classList.remove('wait'); } };
-    if (ep.released && !/^2099/.test(ep.released) && new Date(ep.released) > new Date() && $('ep-streams')) {   // not out yet and we know when: say so now
-        epNoPlay(''); $('ep-note')?.classList.add('hidden'); $('ep-sl')?.classList.add('hidden');
-        const on = new Date(ep.released).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-        $('ep-streams').replaceChildren(streamEl({ ckNotice: true, name: 'Not out yet', title: 'This episode hasn’t aired yet.\nIt airs ' + on + '.' }));
-        return;
-    }
     if (noList && !autoplay && knownOut(ep.released) && earlyPlayOk()) {
+        $('ep-play').dataset.qhold = qualHold(meta);   // [FIX 3]
         $('ep-play').classList.remove('hidden'); paintWt(); $('ep-note').classList.add('hidden');
         $('ep-play').onclick = () => { epWant = false; $('ep-play').classList.add('wait'); const sub = $('ep-play').querySelector('.pb-s'); if (sub) sub.textContent = 'Loading…'; else $('ep-play').querySelector('.pb-x')?.insertAdjacentHTML('beforeend', '<span class="pb-s">Loading…</span>'); };
         $('ep-restart').onclick = () => { epWant = true; $('ep-restart').classList.add('wait'); };
     }
+    if (ep.released && !noDate(ep.released) && new Date(ep.released) > new Date()) {   // not out yet, and we know when: say so now (AJ Dec 31)
+        epNoPlay(''); $('ep-note').classList.add('hidden'); $('ep-sl')?.classList.add('hidden');
+        const on = new Date(ep.released).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+        $('ep-streams').replaceChildren(streamEl({ ckNotice: true, name: 'Not out yet', title: 'This episode hasn’t aired yet.\nIt airs ' + on + '.' }));
+        return;
+    }
     const base = S.addons[0].url.replace(/\/$/, '');
     let streams = [], tries = 0;
     const fetchStreams = async () =>
-        (await j(`${withUser(base)}/stream/series/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 }))?.streams || [];
+        (await j(`${withUser(base)}/stream/series/${encodeURIComponent(sid)}.json?d=${ckDev()}`, { timeoutMs: 30000 }))?.streams || [];
     streams = await fetchStreams();
     const aired = !ep.released || new Date(ep.released) <= new Date();
     while (!streams.length && aired && tries < 12 && token === epPollToken && page === 'episode') {
@@ -3612,51 +3958,59 @@ async function episodePage(t, meta, ep, autoplay = false, fromZero = false, forc
         tries++;
     }
     if (token !== epPollToken) return;
-    if (!(noList && streams.some(s => !s.ckNotice))) { epNoPlay(streams[0]?.ckBlocked || planOf(streams) ? '' : (ep.released && new Date(ep.released) > new Date()) || streams.some(x => x.ckNotice) ? 'Not out yet' : 'Not ready yet'); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
+    if (!(noList && streams.some(s => !s.ckNotice))) { if (!planOf(streams)) epNoPlay(streams[0]?.ckBlocked ? '' : !aired || streams.some(x => x.ckNotice) ? 'Not out yet' : 'Not ready yet'); $('ep-note').classList.remove('hidden'); }   // nothing to play: what follows says why
     if (streams[0]?.ckBlocked) {   // device limit: banner, no stream rows (AJ Oct 16)
         $('ep-note').textContent = 'Too many devices are watching on this account.';
         planBanner('many');
         return;
     }
-    if (planOf(streams)) { $('ep-note').classList.add('hidden'); $('ep-streams').replaceChildren(planCard(planOf(streams))); return; }
+    if (planOf(streams)) { $('ep-note').classList.add('hidden');
+        const kind = planOf(streams), b = $('ep-play');
+        if (noList && b && !b.classList.contains('hidden')) { b.classList.remove('wait', 'off'); delete b.dataset.qhold; playFace(b, false, ''); b.onclick = () => planBanner(kind); if (epWant !== null) planBanner(kind); return; }   // Play was up: it stays, and says so when pressed (like a Live TV channel)
+        $('ep-streams').replaceChildren(planCard(kind)); return; }
     if (!streams.length) {
         if (!aired) {   // a real card, not one small line (Dec 28)
             $('ep-note').classList.add('hidden');
-            const on = new Date(ep.released).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-            $('ep-streams').replaceChildren(streamEl({ ckNotice: true, name: 'Not out yet', title: 'This episode hasn’t aired yet.\nIt airs ' + on + '.' }));
+            const on = noDate(ep.released) ? '' : new Date(ep.released).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+            $('ep-streams').replaceChildren(streamEl({ ckNotice: true, name: 'Not out yet', title: 'This episode hasn’t aired yet.\n' + (on ? 'It airs ' + on + '.' : 'No date yet.') }));
             return;
         }
-        $('ep-note').textContent = 'Still getting this ready — check back in a minute.';
+        $('ep-note').textContent = 'We’re still finding a copy of this one, so there’s nothing to play yet. Check back in a few minutes.';
         return;
     }
     $('ep-note').classList.add('hidden');
     const holder = $('ep-streams');
     holder.innerHTML = '';
     const first = streams.find(s => !s.ckNotice);
+    // anime: the copy of the kind this profile watches this title in (asked again at every press: the switch may have moved)
+    const pickNow = () => animePickOf(streams, meta.id) || first;
     if (noList && first) {   // no list: Play / Resume and Start from beginning play the first stream
-        $('ep-play').onclick = () => playEpisodeStream(first, meta, ep, sid, label);
-        $('ep-restart').onclick = () => playEpisodeStream(first, meta, ep, sid, label, true);
-        playQual($('ep-play'), first);
+        $('ep-play').onclick = () => playEpisodeStream(pickNow(), meta, ep, sid, label, false, streams);
+        $('ep-restart').onclick = () => playEpisodeStream(pickNow(), meta, ep, sid, label, true, streams);
+        playQual($('ep-play'), pickNow());
         $('ep-play').classList.remove('hidden', 'wait'); $('ep-restart').classList.remove('wait'); paintWt();
+        animeSwitch($('ep-play').parentElement, streams, meta.id, () => { playQual($('ep-play'), pickNow()); paintWt(); });
         const all = () => episodePage(t, meta, ep, false, false, true);
         holdList($('ep-play'), all); holdList($('ep-restart'), all);
-        if (epWant !== null && page === 'episode') playEpisodeStream(first, meta, ep, sid, label, epWant);   // pressed while the streams were loading
-        else if (autoplay) playEpisodeStream(first, meta, ep, sid, label, fromZero);
+        if (epWant !== null && page === 'episode') playEpisodeStream(pickNow(), meta, ep, sid, label, epWant, streams);   // pressed while the streams were loading
+        else if (autoplay) playEpisodeStream(pickNow(), meta, ep, sid, label, fromZero, streams);
         return;
     }
     $('ep-sl')?.classList.remove('hidden');
-    for (const s of streams) {
+    const list = animeFirst(streams, meta.id);   // anime: the row Play would use comes first; anything else: untouched
+    for (const s of list) {
         const el = streamEl(s);
         // ckNotice (AJ Sep 16): "hasn't aired yet"-style rows are info banners, not buttons
-        if (!s.ckNotice) el.onclick = () => playEpisodeStream(s, meta, ep, sid, label);
+        if (!s.ckNotice) el.onclick = () => playEpisodeStream(s, meta, ep, sid, label, false, streams);
         holder.appendChild(el);
     }
-    const auto0 = streams.find(s => !s.ckNotice);
-    if (autoplay && auto0) playEpisodeStream(auto0, meta, ep, sid, label, fromZero);
+    const auto0 = list.find(s => !s.ckNotice);
+    if (autoplay && auto0) playEpisodeStream(auto0, meta, ep, sid, label, fromZero, streams);
 }
-function playEpisodeStream(s, meta, ep, sid, label, fromZero = false) {
+function playEpisodeStream(s, meta, ep, sid, label, fromZero = false, all = null) {
+    const anime = all ? animeGo(s, all, meta.id) : null;   // before anything is saved: a row of the other kind picked by hand is this title's choice
     ckEpTouched = false;   // fresh episode, fresh still-watching slate
-    window.ckPlayQual = String(s?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');
+    window.ckPlayQual = String(s?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');   // the loading screen says what quality is coming
     // Continue Watching means you PLAYED it — not that you looked at the page
     if (!S.guest) {
         pushContinueLocal({ id: meta.id, type: 'series', name: meta.name, poster: meta.poster || '' });
@@ -3668,7 +4022,7 @@ function playEpisodeStream(s, meta, ep, sid, label, fromZero = false) {
         st.cwlastts = { ...(st.cwlastts || {}), [meta.id]: Date.now() };
         pushAccount();
     }
-    play(s.url, label, sid, s.subtitles || null, { ph: /^⏳/.test(s.name || ''), fromZero });
+    play(s.url, label, sid, s.subtitles || null, { ph: /^⏳/.test(s.name || ''), fromZero, anime });
 }
 
 // ---------- streams + play ----------
@@ -3741,17 +4095,19 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     if (!hasService()) return;   // tracker shell: no stream fetches without a service
     const holder = $('d-streams');
     holder.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span>Finding streams…</div>';
+    animeSwitch($('d-resume')?.parentElement, null);   // the Dub | Sub switch belongs to the list about to arrive
     // Play buttons on, a movie: Play / Resume is there the moment the page opens. A press before the streams are in is kept
     // and plays the first one as soon as it is ("just take longer to load if you have to", AJ Dec 30)
     let want = null;
     const mvBtns = !sid.includes(':') && $('d-resume');
     const noPlay = (why) => { if (!mvBtns || !$('d-resume')) return; dPlayPaint = null; const b = $('d-resume'), shown = !b.classList.contains('hidden');
         $('d-restart').classList.add('hidden'); $('d-restart').classList.remove('wait');
-        if (shown && why) { b.classList.remove('wait'); b.classList.add('off'); b.onclick = null; b.innerHTML = `<span class="pb-x"><span>${why}</span></span>`; }
+        if (shown && why) { b.classList.remove('wait'); b.classList.add('off'); b.onclick = null; b.innerHTML = `<span class="pb-x"><span>${why}</span></span>`; }   // goes grey and says why, no vanish-then-banner
         else { b.classList.add('hidden'); b.classList.remove('wait'); } };
     const mvMeta = cur?.imdb === sid ? cur.meta : null, mvOut = mvMeta?.released ? knownOut(mvMeta.released) : !(+String(mvMeta?.year || '').slice(0, 4) > new Date().getFullYear());
     if (mvBtns && o.buttons && !autoFirst && mvOut && earlyPlayOk()) {
         const at = resumeSpot(sid, 'movie');
+        if (!$('d-resume').dataset.q) $('d-resume').dataset.qhold = qualHold(mvMeta);   // [FIX 3]
         playFace($('d-resume'), !!at?.pos, at?.pos ? `from ${fmt(at.pos / 1000)}` : '');
         $('d-resume').classList.remove('hidden', 'wait'); $('d-restart').classList.remove('wait'); $('d-restart').classList.toggle('hidden', !at?.pos);
         const press = (zero, b) => () => { want = zero; b.classList.add('wait'); if (!zero) playFace(b, !!at?.pos, 'Loading…'); };
@@ -3760,7 +4116,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
     }
     const base = S.addons[0].url.replace(/\/$/, '');
     const type = sid.includes(':') ? 'series' : 'movie';
-    const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 });
+    const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json?d=${ckDev()}`, { timeoutMs: 30000 });
     const streams = d?.streams || [];
     // VOD device limit (AJ Oct 16 "a banner that pops up, no streams"): same centered
     // modal as the Live TV slots banner, nothing else rendered.
@@ -3770,16 +4126,20 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
         planBanner('many');
         return;
     }
-    if (planOf(streams)) { noPlay(); holder.replaceChildren(planCard(planOf(streams))); return; }
+    if (planOf(streams)) { const kind = planOf(streams), b = mvBtns && $('d-resume');
+        if (b && o.buttons && !b.classList.contains('hidden')) { dPlayPaint = null; b.classList.remove('wait', 'off'); delete b.dataset.qhold; playFace(b, false, ''); $('d-restart').classList.add('hidden'); b.onclick = () => planBanner(kind); holder.innerHTML = ''; if (want !== null) planBanner(kind); return; }
+        noPlay(); holder.replaceChildren(planCard(kind)); return; }
     if (!streams.length) { noPlay('Not ready yet'); holder.innerHTML = '<div class="muted">We’re still finding a copy of this one, so there’s nothing to play yet. Check back in a few minutes.</div>'; return; }
-    const start = (st, zero) => { window.ckPlayQual = String(st?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');
+    const start = (st, zero) => { window.ckPlayQual = String(st?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');   // the loading screen says what quality is coming
+        const anime = animeGo(st, streams, sid);   // how the player opens it; a row of the other kind picked by hand becomes this title's choice
         if (!S.guest && cur?.meta) {
             pushContinueLocal({ id: sid.split(':')[0], type, name: cur.meta.name, poster: cur.meta.poster || '' });
             pushAccount();
         }
-        play(st.url, label, sid, st.subtitles || null, { ph: /^⏳/.test(st.name || ''), fromZero: !!zero });
+        play(st.url, label, sid, st.subtitles || null, { ph: /^⏳/.test(st.name || ''), fromZero: !!zero, anime });
     };
     const _auto0 = streams.find(s => !s.ckNotice);
+    const pickNow = () => animePickOf(streams, sid) || _auto0;   // anime: the copy of the kind this profile watches it in
     const movie = !sid.includes(':') && $('d-resume');
     if (movie && !(o.buttons && _auto0)) noPlay(o.buttons && streams.some(x => x.ckNotice) ? 'Not out yet' : '');
     if (movie && o.buttons && _auto0) {   // Play buttons: no list, the first stream plays. Nothing to play = the rows below say why (not out yet…)
@@ -3787,18 +4147,19 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
         dPlayPaint = () => { if (!$('d-resume')) return; const at = resumeSpot(sid, 'movie');
             playFace($('d-resume'), !!at?.pos, at?.pos ? `from ${fmt(at.pos / 1000)}` : '');
             $('d-resume').classList.remove('hidden', 'wait'); $('d-restart').classList.remove('wait'); $('d-restart').classList.toggle('hidden', !at?.pos); };
-        playQual($('d-resume'), _auto0);
+        playQual($('d-resume'), pickNow());
         dPlayPaint();
-        $('d-resume').onclick = () => start(_auto0); $('d-restart').onclick = () => start(_auto0, true);
+        $('d-resume').onclick = () => start(pickNow()); $('d-restart').onclick = () => start(pickNow(), true);
+        animeSwitch($('d-resume').parentElement, streams, sid, () => { playQual($('d-resume'), pickNow()); dPlayPaint?.(); });
         const all = () => pickStream(sid, label);
         holdList($('d-resume'), all); holdList($('d-restart'), all);
-        if (want !== null && page === 'detail' && holder.isConnected) start(_auto0, want);   // pressed while the streams were loading
-        else if (autoFirst && page === 'detail' && holder.isConnected) start(_auto0);
+        if (want !== null && page === 'detail' && holder.isConnected) start(pickNow(), want);   // pressed while the streams were loading
+        else if (autoFirst && page === 'detail' && holder.isConnected) start(pickNow());
         return;
     }
-    if (autoFirst && _auto0) { start(_auto0); return; }
     holder.innerHTML = '<div class="row-label">Streams</div>';
-    for (const st of streams) {
+    const list = animeFirst(streams, sid);   // anime: the row Play would use comes first; anything else: untouched
+    for (const st of list) {
         const el = streamEl(st);
         if (!st.ckNotice) el.onclick = () => start(st);
         // desktop: one-tap offline download per stream (web can't hold GBs — no button)
@@ -3810,6 +4171,7 @@ async function pickStream(sid, label, autoFirst = false, o = {}) {
         }
         holder.appendChild(el);
     }
+    if (autoFirst && _auto0 && (page === 'detail' || page === 'episode') && holder.isConnected) start(pickNow());   // the list stays under it, for after
 }
 
 // ---------- OFFLINE DOWNLOADS (desktop only — ck.dlStart exists only under Electron) ----
@@ -3828,7 +4190,7 @@ async function downloadFor(sid, label, meta) {
     toast('Finding a stream…');
     const base = S.addons[0].url.replace(/\/$/, '');
     const type = sid.includes(':') ? 'series' : 'movie';
-    const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 });
+    const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json?d=${ckDev()}`, { timeoutMs: 30000 });
     const st = (d?.streams || [])[0];
     if (st?.ckBlocked) { planBanner('many'); return; }
     if (planOf(d?.streams)) { planBanner(planOf(d.streams)); return; }
@@ -3992,17 +4354,28 @@ async function startPhPoll(sid, label) {
     while (tok === phPollTok) {
         await new Promise(r => setTimeout(r, 20000));
         if (tok !== phPollTok) return;
-        const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json`, { timeoutMs: 30000 }).catch(() => null);
-        const real = (d?.streams || []).find(x => !x.ckNotice && x.url && !/^⏳/.test(x.name || ''));
+        const d = await j(`${withUser(base)}/stream/${type}/${encodeURIComponent(sid)}.json?d=${ckDev()}`, { timeoutMs: 30000 }).catch(() => null);
+        const reals = (d?.streams || []).filter(x => !x.ckNotice && x.url && !/^⏳/.test(x.name || ''));
+        const real = animePickOf(reals, sid);   // the first real copy; anime: of the kind this profile watches it in
         if (real && tok === phPollTok) {
             phPollTok++;
             try { ckStop(); } catch {}
-            play(real.url, label, sid, real.subtitles || null, { fromZero: true });
+            window.ckPlayQual = String(real?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · ');
+            play(real.url, label, sid, real.subtitles || null, { fromZero: true, anime: animeGo(real, reals, sid) });
             return;
         }
     }
 }
 // the player writes "S2 E1 • Amends" (same as Mac): hand it the episode's name when the show page has it
+/** What the player's Episodes list shows: every season, eye on the watched ones, not-out-yet ones greyed. */
+function playerEpisodes(imdb) {
+    if (cur?.meta?.id !== imdb || !hasService()) return null;
+    const seen = new Set(pstate().watchedIds || []), blur = PREF('blur', false), now = new Date();
+    return (cur.meta.videos || []).filter(v => v.season > 0).sort((a, b) => a.season - b.season || a.episode - b.episode).map(v => ({
+        s: +v.season, e: +v.episode, name: v.name || v.title || '', thumb: v.thumbnail || v.thumb || '',
+        done: seen.has(`${imdb}:${v.season}:${v.episode}`), blur, out: !v.released || new Date(v.released) <= now,
+        date: v.released && !noDate(v.released) ? new Date(v.released).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '' }));
+}
 function withEpName(label, sid) {
     const [id, s, e] = String(sid || '').split(':');
     if (!e || cur?.meta?.id !== id || !/S\d+ ?E\d+$/.test(label || '')) return label;
@@ -4049,19 +4422,24 @@ async function play(url, label, sid, subs = null, opts = {}) {
     const [lp, ld] = String((pstate().positions || {})[sid] || '').split('|').map(Number);
     if (!opts.ph && !opts.fromZero && lp > 60000 && ld > 0 && lp / ld < 0.92 && lp / 1000 > startSec) startSec = Math.floor(lp / 1000);
     const next = nextEpisodeOf(sid);
+    // ANIME (anime-audio-contract.md): "sub" = Japanese is spoken -> English subtitles on; "dub" = the profile's usual.
+    // Subtitles picked by hand in this show still win. The browser cannot choose an audio track (the /webplay remux
+    // carries the file's first one); the desktop app's mpv fallback does take the language.
+    const anime = opts.anime === 'sub' || opts.anime === 'dub' ? opts.anime : null;
     playing = { sid, imdb, s, e, label, pos: 0, dur: 0, startMs: startSec * 1000, credits: creditsMs, next,
-                url, placeholder: !!opts.ph };
+                url, placeholder: !!opts.ph, anime };
     if (opts.ph) startPhPoll(sid, label);
     // 0.9.13: desktop plays IN-WINDOW through the same player as the web (AJ: raw mpv
     // window is "awful") — mpv only takes over for codecs Chromium can't decode, silently;
     // the banner below only appears in that mpv case (ck-engine event)
     await ckPlay({ url, title: withEpName(label, sid), startSec, sid, subs: subs || [],
-        subScale: PREF('subscale', 1.0), subLang: (s && ((pstate().showAV || {})[imdb] || {}).s) || PREF('sublang', 'off'), audioLang: PREF('audlang', 'en'),
+        subScale: PREF('subscale', 1.0), subLang: (s && ((pstate().showAV || {})[imdb] || {}).s) || (anime === 'sub' ? 'en' : PREF('sublang', 'off')), audioLang: anime === 'sub' ? 'ja' : anime === 'dub' ? 'en' : PREF('audlang', 'en'), anime,
         subBg: PREF('subbg', false), subOutline: PREF('suboutline', true), subPos: PREF('subpos', 0),
         seekStep: PREF('seek', 10),
         introFromMs, introToMs, creditsMs, afterCredits: acList,
         recapFromMs, recapToMs, creditsAtMs,
         refetchMarkers: () => j(resumeUrl).catch(() => null),
+        episodes: s ? playerEpisodes(imdb) : null,
         hasNext: !!(next && hasService()), autonext: PREF('autonext', true),
         nextImg: next ? ((PREF('blur', false) && !(pstate().watchedIds || []).includes(`${imdb}:${next.season}:${next.episode}`)) ? '' : (next.thumbnail || next.thumb || '')) : '',
         nextArt: cur?.meta?.background || cur?.meta?.poster || '',
@@ -4082,7 +4460,8 @@ document.addEventListener('ck-sublang', (e) => { try {
     if (playing && playing.s && playing.imdb && !S.guest) {
         const st = pstate(), av = st.showAV = st.showAV || {};
         av[playing.imdb] = { ...(av[playing.imdb] || {}), s: e.detail, ts: Date.now() }; pushAccount();
-    } else SETPREF('sublang', e.detail);
+    } else if (playing && playing.anime && !playing.s) { /* an anime FILM: by hand lasts for this film, the profile's everyday subtitle setting stays */ }
+    else SETPREF('sublang', e.detail);
 } catch {} });
 ck.onMpvDead?.((d) => {
     // phone-home the real failure so it can be fixed without the user doing anything
@@ -4120,6 +4499,47 @@ ckOnPos(({ pos, dur, notice }) => {
         }
         Promise.resolve(pushAccount()).catch(() => {});
     }
+    keepSpot(pos, dur, notice);
+});
+// THE SPOT WHILE WATCHING (Dec 29): it only went up at the start and on leaving the player, so a closed tab, a dead
+// battery or a crash lost the whole sitting. Now: on this device every 5 s, to the account every 45 s (like the TV).
+function keepSpot(pos, dur, notice) {
+    const p = playing;
+    if (!p || S.guest || notice || p.placeholder || !p.startStamped || !(dur > 120) || (dur > 299 && dur < 301) || pos < 5) return;
+    if (pos === p.keptPos) return;
+    const now = Date.now();
+    if (now - (p.keptAt || 0) >= 5000) { p.keptAt = now; p.keptPos = pos;
+        try { localStorage.setItem('ck-spot', JSON.stringify({ e: S.email, pid: S.pid, sid: p.sid, i: p.imdb, s: p.s || '', ep: p.e || '', pos: Math.round(pos * 1000), dur: Math.round(dur * 1000), at: now,
+            n: cur?.meta?.id === p.imdb ? cur.meta.name : '', po: cur?.meta?.id === p.imdb ? cur.meta.poster || '' : '' })); } catch {} }
+    if (pos / dur >= (p.s ? .92 : .9)) return;   // the end is for the finish rule, never a resume spot
+    if (now - (p.sentAt || (p.sentAt = now)) < 45000) return;
+    p.sentAt = now;
+    const st = pstate(); st.positions = st.positions || {};
+    st.positions[p.sid] = `${Math.round(pos * 1000)}|${Math.round(dur * 1000)}|${now}`;
+    Promise.resolve(pushAccount()).catch(() => {});
+}
+// opened again after the page was closed mid-play: that last spot goes in, unless something newer is there
+function lateSpot() {
+    let x = null; try { x = JSON.parse(localStorage.getItem('ck-spot') || 'null'); localStorage.removeItem('ck-spot'); } catch {}
+    if (!x || x.e !== S.email || !(x.dur > 0)) return;
+    const st = (S.state.states || {})[x.pid]; if (!st || !(S.state.profiles || []).some(p => p.id === x.pid) || x.pid !== S.pid) return;
+    const had = String((st.positions || {})[x.sid] || '').split('|').map(Number)[2] || 0;
+    if (had >= x.at || ((st.removedTs || {})['pos:' + x.sid] || 0) >= x.at || ((st.removedTs || {})['cw:' + x.i] || 0) >= x.at) return;
+    if (!x.s && x.pos / x.dur >= .9) {   // a movie closed in its credits is finished
+        st.watchedIds = st.watchedIds || []; if (!st.watchedIds.includes(x.i)) st.watchedIds.push(x.i);
+        const was = (st.continue || []).find(c => c.id === x.i);
+        st.watchedTitles = [{ id: x.i, type: 'movie', name: x.n || was?.name || '', poster: x.po || was?.poster || '' }, ...(st.watchedTitles || []).filter(c => c.id !== x.i)];
+        st.addedTs = stamp(st.addedTs, x.i); st.addedTs = stamp(st.addedTs, 'wt:' + x.i);
+        st.continue = (st.continue || []).filter(c => c.id !== x.i); st.removedTs = stamp(st.removedTs, 'cw:' + x.i); st.removedTs = stamp(st.removedTs, 'pos:' + x.i);
+        if (st.positions) delete st.positions[x.i];
+    } else { st.positions = st.positions || {}; st.positions[x.sid] = `${x.pos}|${x.dur}|${x.at}`; }
+    pushAccount();
+}
+// the tab goes away mid-play: give the device slot back right away
+addEventListener('pagehide', () => {
+    const p = playing; if (!p || !S.subKey || p.placeholder || !(p.dur > 120) || !(p.pos > 5) || !p.keptAt) return;
+    try { fetch(`${SERVICE}/player/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ k: S.subKey, u: S.useg, i: p.imdb, s: p.s || '', e: p.e || '', pos: Math.floor(p.pos * 1000), dur: Math.floor(p.dur * 1000), stop: 1, d: ckDev() }) }); } catch {}
 });
 // position where the episode is "basically over" (credits rolling) — same rule as the
 // TV player: credits lead (subs-last-cue → learned clicks → 90s), FLOORED at 80%
@@ -4149,9 +4569,14 @@ setInterval(async () => {
         }
     } else vodMiss = 0;
 }, 15000);
-ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = false }) => {
+ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = false, pick = null, hand = false }) => {
     $('playing').classList.add('hidden');
     const p = playing; playing = null;
+    // an episode chosen in the player's own Episodes list: this one is put away as usual, then that one starts
+    const goPick = () => { const v = pick && cur?.meta?.id === p?.imdb && (cur.meta.videos || []).find(x => +x.season === pick.s && +x.episode === pick.e);
+        if (v) episodePage(cur.t, cur.meta, v, true); return !!v; };
+    // started by itself (Continue Watching, ▶, "Plays it"): closing goes to the show's list, not to its streams
+    const toList = () => { if (epDirect && page === 'episode') { epDirect = false; $('ep-back').click(); } };
     // free the streaming slot the INSTANT the player closes (Live TV close-free parity);
     // an episode switch re-claims via /player/resume seconds later, same IP = same slot
     if (p && S.subKey) j(`${SERVICE}/player/beat?k=${S.subKey}&stop=1&d=${ckDev()}`);
@@ -4159,19 +4584,20 @@ ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = fal
         // the waiting clip counts for NOTHING — no progress beacon, no watched, no autonext
         // (sitting out the 5-min loop was marking the EPISODE watched + advancing CW).
         // Natural clip end = still waiting → loop it; a deliberate back-out ends the wait.
-        if (dur > 0 && pos >= dur - 2) play(p.url, p.label, p.sid, null, { ph: true });
+        if (pick) { phPollTok++; goPick(); }
+        else if (dur > 0 && pos >= dur - 2) play(p.url, p.label, p.sid, null, { ph: true });
         else phPollTok++;
         return;
     }
-    if (notice) return;   // a 302-served notice clip counts for NOTHING — no progress beacon,
+    if (notice) { if (!goPick()) toList(); return; }   // a 302-served notice clip counts for NOTHING — no progress beacon,
                           // no watched, no CW stamp, no autoplay-next (Oct 22, TV-app parity)
-    if (!p || !dur || pos < 0.5) { if (p && next) advanceNext(p); return; }   // 0.5s floor (AJ Sep 13, was 5s)
+    if (!p || !dur || pos < 0.5) { if (p && pick) goPick(); else if (p && next) advanceNext(p); else toList(); return; }   // 0.5s floor (AJ Sep 13, was 5s)
     const posMs = Math.floor(pos * 1000), durMs = Math.floor(dur * 1000);
     // one beacon per sit-down — powers For You + cross-device resume (same as TV app);
     // a human's next-click near the end also teaches the server where credits start
     await j(`${SERVICE}/player/progress`, { method: 'POST', body: {
         k: S.subKey, u: S.useg, i: p.imdb, s: p.s || '', e: p.e || '',
-        pos: posMs, dur: durMs, stop: 1,   // sit-down over → server frees the slot, never re-claims it
+        pos: posMs, dur: durMs, d: ckDev(), stop: 1,   // sit-down over → server frees the slot, never re-claims it
         ...(next && credits >= 5000 && credits <= 300000 ? { credits } : {}) } });
     // the exact same watched rule as the Firestick: only past the finish point (credits
     // lead, ≥80% floor) AND a real sitting (2+ min or true end) — a bogus near-end
@@ -4182,7 +4608,7 @@ ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = fal
     // and mark the real episode watched at ~4%. Started-near-the-top + <2min played must
     // NEVER count; only a genuine RESUME near the end (started deep, p.startMs≥2min) does.
     const realSit = posMs - p.startMs >= 120000 || p.startMs >= 120000;
-    const watchedNow = pos >= finish && realSit;
+    const watchedNow = (pos >= finish && realSit) || !!(hand && p.s);   // pressing Next = done with this one, wherever it was (AJ Oct 22), as on the TV
     // finished a downloaded copy + "Auto-delete watched" on → space back immediately
     if (watchedNow && ck.dlDelete && PREF('dlautodel', false)) try { ck.dlDelete(dlKeyOf(p.sid)); } catch {}
     if (!S.guest) {
@@ -4236,15 +4662,16 @@ ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = fal
                 delete st.positions[p.imdb];
             }
         }
+        try { localStorage.removeItem('ck-spot'); } catch {}
         await pushAccount();
         lastSyncSig = syncSig();
     }
     if (watchedNow) epsChanged(p.imdb);
     if (watchedNow) repaintBadges();   // the eye shows on every poster right away (AJ Dec 28)
-    if (watchedNow && !p.s && page === 'detail' && cur?.meta?.id === p.imdb && $('d-watched')) $('d-watched').textContent = 'Watched';
     try { titleRepaint && titleRepaint(); } catch {}   // the Resume spot and the Watched button on the page under the player
-    if (page === 'home') { hero(pstate()); paintContinueRow(); }
+    if (page === 'home') { hero(pstate()); paintContinueRow(); } else homeStale = true;
     if (page === 'detail' && cur?.meta && p.s) seasons(cur.meta);
+    if (goPick()) return;
     // AUTOPLAY NEXT: an explicit next-click always advances; a natural finish advances
     // when the setting is on and the episode really ended
     if (p.s && (next || (PREF('autonext', true) && watchedNow && pos >= dur - 5))) {
@@ -4256,9 +4683,162 @@ ckOnExit(async ({ pos, dur, next = false, credits = 0, lastCue = 0, notice = fal
             if (ckEpTouched) ckIdleEps = 0; else ckIdleEps++;
             if (stillEps() && ckIdleEps >= stillEps()) ckStillWatching(p); else advanceNext(p);
         }
-    }
+    } else toList();
 });
 let ckIdleEps = 0, ckEpTouched = false;
+// Settings → "Play buttons" (AJ Dec 30), per profile, same on every device: a title shows Play / Resume and Start from beginning, and the
+// first stream plays. Hold or right-click a button (or an episode) → Stream list shows every stream. Off = the stream list, as before.
+// Dec 31 (goes out with the fleet release): ON for every profile that never chose. Every build before this one wrote
+// playButtons:false into the account for everyone, so a stored false is not a choice: a CHOICE is the marker
+// `playbtnsSet`, written only when the member flips the switch from this version on. No marker = ON.
+const listOn = () => !chosenVal('playbtns');
+// >>> CK-PURE (no page, no storage: /tmp tests load exactly these lines) -------------------------------------------
+// Settings that carry a "the member chose this" marker (same rule as the Android app, anime-audio-contract.md):
+// the value counts only when its marker is true; a copy without the marker never undoes a choice and never counts as one.
+const CHOSEN = [
+    { loc: 'playbtns', acc: 'playButtons', set: 'playbtnsset', accSet: 'playbtnsSet', def: true, norm: v => v !== false },
+    { loc: 'animeaudio', acc: 'animeAudio', set: 'animeaudioset', accSet: 'animeAudioSet', def: 'dub', norm: v => v === 'sub' ? 'sub' : 'dub' },
+];
+/** What a marked setting reads as: its stored value when the marker is there, else the default. */
+const chosenRead = (c, v, set) => set === true ? c.norm(v) : c.def;
+/** The account's copy of a profile's settings has arrived. mine = { v, set } stored here, acc = { v, set } in the account,
+ *  keepMine = this device's copy belongs to the profile in use (false right after a profile switch).
+ *  -> { v, set } to keep here, out = { v, set } the profile's account settings should hold, push = send it now. */
+function chosenMerge(c, mine, acc, keepMine) {
+    if (acc.set === true) return { v: c.norm(acc.v), set: true, out: null, push: false };   // chosen, on some device
+    if (mine.set === true && keepMine) { const v = c.norm(mine.v); return { v, set: true, out: { v, set: true }, push: true }; }   // chosen here; the account lost it (an older app) or never got it
+    return { v: c.def, set: false, out: { v: c.def, set: false }, push: false };   // never chosen: the default, without the marker
+}
+// ---- ANIME: English dub or Japanese with subtitles ----
+/** What a stream row holds: the server labels anime rows "CouchKing | 1080p | Dub" / "| Sub" (a ckFlavor field wins). */
+function animeKind(name, field) {
+    const f = String(field || '').trim().toLowerCase();
+    if (f === 'dub' || f === 'sub' || f === 'dual') return f;
+    const k = String(name || '').replace(/\n/g, ' ').split('|').pop().trim().toLowerCase();
+    return k === 'dub' || k === 'sub' ? k : '';
+}
+/** A row that still has to be cached says so with an hourglass (ckReady wins when the server sends it). */
+const animeReady = (s) => typeof s?.ckReady === 'boolean' ? s.ckReady : !/\u23F3/.test(`${s?.name || ''} ${s?.title || ''} ${s?.description || ''}`);
+const animeCam = (name) => { const s = String(name || ''), i = s.indexOf('|'); return i >= 0 && /\b(hd)?(cam|ts|tc|telesync|telecine|screener|scr)\b/i.test(s.slice(i + 1)); };
+/** Rows Play may use: a url, and not one of the server's notices. */
+const animePlayable = (s) => !!s && !!s.url && !/\/unavailable|\/configure/.test(s.url) && !s.ckNotice && !s.ckBlocked && !s.ckExpired && !s.ckUpsell;
+/** Which row Play uses (index into the playable rows, server order). Not anime (no labelled row) = 0. Otherwise:
+ *  1. ready before not ready, whatever the kind  2. never a cinema recording while anything else is listed
+ *  3. the wanted kind, then a row with no label, then the other kind  4. the server's order.
+ *  WEB ONLY: a row known to hold both languages (ckFlavor "dual") comes after the single-language rows of the wanted
+ *  kind instead of level with them -- the browser plays the file's first audio track and cannot switch it. */
+function animePickIdx(kinds, ready, names, want) {
+    if (!kinds.length || !kinds.some(Boolean)) return 0;
+    let pool = kinds.map((_, i) => i).filter(i => !animeCam(names[i]));
+    if (!pool.length) pool = kinds.map((_, i) => i);
+    const rank = (k) => k === want ? 0 : k === 'dual' ? 1 : !k ? 2 : 3;
+    const key = (i) => [ready[i] === false ? 1 : 0, rank(kinds[i]), i];
+    return pool.reduce((a, b) => { const x = key(a), y = key(b); for (let n = 0; n < 3; n++) if (x[n] !== y[n]) return x[n] < y[n] ? a : b; return a; });
+}
+/** How the player opens an anime copy: "sub" = Japanese + English subtitles, "dub" = English; null = not anime.
+ *  A copy that only holds Japanese is always "sub". */
+const animeModeOf = (listKinds, rowKind, want) => !listKinds.some(Boolean) ? null : rowKind === 'sub' ? 'sub' : want;
+/** A title's own choice goes in: newest last, the 200 most recent kept. Returns a new map. */
+function animeShowPut(map, id, v) {
+    const m = { ...(map && typeof map === 'object' && !Array.isArray(map) ? map : {}) };
+    if (!id || (v !== 'dub' && v !== 'sub')) return m;
+    delete m[id]; m[id] = v;
+    const keys = Object.keys(m);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete m[k];
+    return m;
+}
+/** The switch beside Play: "both" = Dub | Sub, "dub" / "sub" = only that kind is listed, "" = not anime. */
+function animeSwitchKind(kinds) {
+    const dub = kinds.some(k => k === 'dub' || k === 'dual'), sub = kinds.some(k => k === 'sub' || k === 'dual');
+    return dub && sub ? 'both' : dub ? 'dub' : sub ? 'sub' : '';
+}
+// <<< CK-PURE ------------------------------------------------------------------------------------------------------
+const chosenVal = (loc) => { const c = CHOSEN.find(x => x.loc === loc); return chosenRead(c, PREF(c.loc, c.def), PREF(c.set, false)); };
+/** The member changed a marked setting by hand: the value AND its marker, here and in the profile's account settings. */
+function SETCHOSEN(loc, v) {
+    const c = CHOSEN.find(x => x.loc === loc); v = c.norm(v);
+    localStorage.setItem('ckp-' + c.loc, JSON.stringify(v)); localStorage.setItem('ckp-' + c.set, 'true');
+    if (S.guest) return;
+    const st = pstate(); st.prefs = st.prefs || {};
+    st.prefs[c.acc] = v; st.prefs[c.accSet] = true;
+    for (const k of [c.acc, c.accSet]) { st.prefsAt = stamp(st.prefsAt, k); _picks[k] = st.prefsAt[k]; }
+    pushAccount();
+}
+const animeAudio = () => chosenVal('animeaudio');
+/** What this profile wants for a title (imdb id): its own Dub | Sub choice, else the setting. */
+const animeWant = (id) => { const m = PREF('animeshow', {}), v = m && typeof m === 'object' ? m[String(id || '').split(':')[0]] : ''; return v === 'dub' || v === 'sub' ? v : animeAudio(); };
+const setAnimeShow = (id, v) => { id = String(id || '').split(':')[0]; if (id && (v === 'dub' || v === 'sub')) SETPREF('animeshow', animeShowPut(PREF('animeshow', {}), id, v)); };
+const animeKinds = (streams) => (streams || []).filter(animePlayable).map(s => animeKind(s.name, s.ckFlavor));
+/** The row Play uses: the first row that is not a notice (as ever), or for anime the one of the wanted kind. */
+function animePickOf(streams, id) {
+    const first = (streams || []).find(s => !s.ckNotice), rows = (streams || []).filter(animePlayable);
+    const kinds = rows.map(s => animeKind(s.name, s.ckFlavor));
+    if (!kinds.some(Boolean)) return first;
+    return rows[animePickIdx(kinds, rows.map(animeReady), rows.map(s => String(s.name || '')), animeWant(id))] || first;
+}
+/** The stream list with the row Play would use in first place; every other row stays where the server put it.
+ *  Lists that are not anime come back untouched. */
+function animeFirst(streams, id) {
+    const pick = animePickOf(streams, id), at = streams.findIndex(s => !s.ckNotice);
+    if (!pick || at < 0 || streams[at] === pick || !animeKinds(streams).some(Boolean)) return streams;
+    const out = streams.filter(s => s !== pick); out.splice(at, 0, pick); return out;
+}
+/** A stream is about to play: how the player opens it ("dub" / "sub", null = not anime). A row of the other kind
+ *  picked BY HAND from the list becomes this title's own choice, as if the switch had been flipped. */
+function animeGo(st, streams, id) {
+    const kinds = animeKinds(streams);
+    if (!kinds.some(Boolean)) return null;
+    const k = animeKind(st?.name, st?.ckFlavor);
+    if ((k === 'dub' || k === 'sub') && k !== animeWant(id) && animePickOf(streams, id)?.url !== st.url) setAnimeShow(id, k);
+    return animeModeOf(kinds, k, animeWant(id));
+}
+/** Beside Play on an anime: ONE "Dub | Sub" control when this episode / film has copies of both kinds, a quiet
+ *  "Dub only" / "Subtitled only" when it has one, nothing otherwise. It sets THIS title's choice (per profile, synced)
+ *  and flipped() repaints Play so its quality label is the copy that will really play. It sits at the END of the
+ *  buttons row (nothing already on screen moves, and the cursor still starts on Play); on a phone it has its own line. */
+function animeSwitch(holder, streams, id, flipped) {
+    if (!holder) return;
+    holder.querySelectorAll('.anime-sw-wrap').forEach(x => x.remove());
+    const kind = streams ? animeSwitchKind(animeKinds(streams)) : '';
+    if (!kind) return;
+    const wrap = document.createElement('span'); wrap.className = 'anime-sw-wrap';
+    if (kind === 'both') {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'anime-sw';
+        const paint = () => { const now = animeWant(id);
+            b.innerHTML = `<span class="${now === 'dub' ? 'on' : ''}">Dub</span><span class="${now === 'sub' ? 'on' : ''}">Sub</span>`;
+            b.setAttribute('aria-label', 'Anime audio: ' + (now === 'sub' ? 'Japanese with subtitles' : 'English dub') + '. Press to change.'); };
+        paint();
+        b.onclick = () => { const to = animeWant(id) === 'sub' ? 'dub' : 'sub';
+            setAnimeShow(id, to); paint(); try { flipped && flipped(); } catch {}
+            toast(to === 'sub' ? 'Japanese with subtitles' : 'English dub'); };
+        wrap.appendChild(b);
+    } else { const q = document.createElement('span'); q.className = 'anime-only'; q.textContent = kind === 'dub' ? 'Dub only' : 'Subtitled only'; wrap.appendChild(q); }
+    holder.appendChild(wrap);
+}
+const ANIME_OPTS = [['English (dub)', 'dub'], ['Japanese with English subtitles', 'sub']];
+const CW_OPENS = [['Play', false], ['Episode list', true]];   // what a Continue Watching tile does; its own setting, whatever Play buttons is set to
+// the face of a Play / Resume button: round play mark, the word, and a small second line (episode, saved spot)
+// [FIX 3, Dec 31] the quality's place is kept from the start (data-qhold = the text it is expected to take, out of sight)
+// so the button does not grow when the streams arrive; the real value fades in. No place is kept once the answer is known.
+const playFace = (b, resume, sub) => { const q = b.dataset.q || '', hold = q ? '' : b.dataset.qhold || '', same = !!q && b.querySelector('.pb-q:not(.ph)')?.textContent === q;
+    b.innerHTML = `<span class="pb-ic"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span><span class="pb-x"><span class="pb-t">${resume ? 'Resume' : 'Play'}</span>${sub ? `<span class="pb-s">${sub}</span>` : ''}</span>${q ? `<span class="pb-q${/cam|ts\b|telesync|screener|scr\b/i.test(q) ? ' cam' : ''}${same ? '' : ' fade'}">${q}</span>` : hold ? `<span class="pb-q ph" aria-hidden="true">${hold}</span>` : ''}`; b.setAttribute('aria-label', (resume ? 'Resume ' : 'Play ') + (sub || '') + (b.dataset.q ? ' ' + b.dataset.q : '')); };
+// what Play is about to play: its quality sits on the button (AJ Dec 31: "no one wants to get excited and see cam")
+const playQual = (b, st) => { if (!b) return; delete b.dataset.qhold; const q = String(st?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · '); if (q) b.dataset.q = q; else delete b.dataset.q; };
+/** [FIX 3] the text a quality label will most likely take, for the room kept on Play: longer on what looks like anime ("1080p · Dub") */
+const qualHold = (m) => { const g = (m?.genres || []).join(' '); return /anime/i.test(g) || (/animation/i.test(g) && /japan/i.test(String(m?.country || ''))) ? '1080p · Dub' : '1080p'; };
+const RESTART_FACE = '<svg class="rb-ic" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg><span>Start from beginning</span>';
+const HOLD_SAY = () => (matchMedia('(pointer:coarse)').matches ? 'Hold' : 'Right-click');
+const listFlip = () => { SETCHOSEN('playbtns', listOn()); if (!listOn()) toast(HOLD_SAY() + ' Play to see the stream list'); };
+/** Hold (touch) or right-click a Play button: the stream list is still one step away. */
+function holdList(el, show) {
+    if (!el || el._hl) { if (el) el._hl = show; return; } el._hl = show;
+    const menu = () => openSheet(el.textContent.replace(/^[▶↺]\s*/, ''), [{ icon: '☰', label: 'Stream list', onClick: () => el._hl() }]);
+    el.oncontextmenu = (ev) => { ev.preventDefault(); menu(); };
+    let hold = 0, held = false;
+    el.addEventListener('touchstart', () => { held = false; hold = setTimeout(() => { held = true; menu(); }, 550); }, { passive: true });
+    for (const k of ['touchmove', 'touchend', 'touchcancel']) el.addEventListener(k, () => clearTimeout(hold), { passive: true });
+    el.addEventListener('click', (ev) => { if (held) { held = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
+}   // …and on an episode; hold it for its streams (AJ Dec 29)
 const stillOpts = () => Array.from({ length: 11 }, (_, n) => [!n ? 'Off' : `After ${n} episode${n === 1 ? '' : 's'}`, n]);
 const stillEps = () => { const n = Math.round(+PREF('stilleps', 3)); return n >= 0 && n <= 10 ? n : 3; };   // 0 = never ask
 for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel'])
@@ -4318,10 +4898,11 @@ $('playing-stop').onclick = () => ckStop();
 
 // ---------- wiring ----------
 $('auth-signin').onclick = () => auth('signin');
+for (const id of ['auth-email', 'auth-pass']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); auth('signin'); } });
 $('auth-signup').onclick = () => auth('signup');
 $('auth-forgot').onclick = () => forgotPassword();
 $('auth-guest').onclick = () => guest();
-$('back').onclick = () => { nav(detailBackTo); };   // back to where you opened it from (AJ Sep 26)
+$('back').onclick = () => stepBack(detailBackTo);   // back to where you opened it from (AJ Sep 26)
 
 (async () => {
     SERVICE = await ck.service();
@@ -4396,7 +4977,7 @@ async function checkUpdate() {
 // ---------- Discover (Stremio-style, EXACT app port): three DROPDOWNS — Type /
 // Catalog (MOVIE_CATS · TV_CATS) / Genre — deep pools (12 TMDB pages, 5 Cinemeta),
 // per-profile daily shuffle, rows of 15 ----------
-let dType = 'movie', dCatIx = 0, dGenre = null, dYear = null, dLoadToken = 0;
+let dType = 'movie', dCatIx = 0, dGenre = null, dYear = null, dLoadToken = 0, dFailed = false;
 const dCats = () => {
     // AJ Oct 11: your selected home shelves (Hallmark, Zombies, …) join the Catalog dropdown
     const base = dType === 'movie' ? CK_CAT.MOVIE_CATS : CK_CAT.TV_CATS;
@@ -4434,9 +5015,27 @@ function discoverPickers() {
         v => { dYear = v === 'All years' ? null : parseInt(v); discover(); });
 }
 async function discover() {
-    discoverPickers();
     const token = ++dLoadToken;
-    const h = $('discover-rows'); h.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span></div>';
+    const h = $('discover-rows');
+    dFailed = false;
+    // anything going wrong used to leave the spinner turning for good: say so, offer Retry, and try again on the next visit
+    const fail = () => {
+        if (token !== dLoadToken) return;
+        dFailed = true;
+        h.innerHTML = '<div class="ck-wait"><span>Couldn’t load this right now.</span><button class="ghost" id="discover-retry">Retry</button></div>';
+        $('discover-retry').onclick = () => discover();
+    };
+    const slow = setTimeout(() => { if (token === dLoadToken && h.querySelector('.ck-ring')) fail(); }, 25000);   // a request that never answers
+    try {
+        discoverPickers();
+        h.innerHTML = '<div class="ck-wait"><span class="ck-ring"></span></div>';
+        await discoverLoad(token, h);
+        if (token === dLoadToken) dFailed = false;   // answered late, after the message: the rows are in
+    } catch (e) { try { console.warn('discover', e); } catch {} fail(); }
+    finally { clearTimeout(slow); }
+}
+async function discoverLoad(token, h) {
+    const nf0 = jNetFails;
     const cat = dCats()[Math.min(dCatIx, dCats().length - 1)];
     // anime rows carry their own kind (Anime Movies is a movie row inside the anime panel)
     const kind = cat.kind || (dType === 'series' ? 'tv' : 'movie');
@@ -4476,9 +5075,12 @@ async function discover() {
         // a discover/ one, and honors genre) — parity with the TV app's year filter. (AJ Sep 15)
         const yp = kind === 'tv' ? `first_air_date_year=${dYear}` : `primary_release_year=${dYear}`;
         let base = (cat.tmdb && cat.tmdb.startsWith('discover/')) ? withGenre(cat.tmdb, kind)
-            : withGenre(`discover/${kind}?sort_by=popularity.desc&vote_count.gte=40`, kind);
+            // Top Rated and New keep their meaning for that year (they all showed Popular's list)
+            : withGenre(`discover/${kind}?` + (cat.cine === 'imdbRating' ? 'sort_by=vote_average.desc&vote_count.gte=200'
+                : cat.cine === 'year' ? `sort_by=${kind === 'tv' ? 'first_air_date' : 'primary_release_date'}.desc&vote_count.gte=10` : 'sort_by=popularity.desc&vote_count.gte=40'), kind);
         base += `&${yp}`;
-        items = profileMix(await tmdbRow(kind, base, 12, 400));
+        items = await tmdbRow(kind, base, 12, 400);
+        if (!cat.cine || cat.cine === 'top') items = profileMix(items);
     } else if (cat.foryou) {
         items = await forYouRow(kind);
         if (!items.length) items = await tmdbRow(kind, `trending/${kind}/week`);
@@ -4494,6 +5096,7 @@ async function discover() {
         items = profileMix(await cineRow(dType, cat.cine, dGenre || cat.genre, 5));
     }
     if (token !== dLoadToken) return;
+    if (!items.length && jNetFails > nf0) throw new Error('discover: requests got no answer');   // not "Nothing here." -- it never loaded
     h.innerHTML = '';
     if (!items.length) { h.innerHTML = '<p class="muted" style="padding-top:1rem">Nothing here.</p>'; return; }
     // rows of 30 (AJ Oct 11 "multiple rows and columns are fine, just longer"), label on the first
@@ -4504,7 +5107,7 @@ async function discover() {
 // ---------- Library (Stremio-style: search + type chips + sort cycle + rows) ----------
 // Library = what you ADDED, nothing else. Continue Watching owns in-progress; the
 // Watched/Unwatched sorts still work within your list.
-let libFilter = 'All', libSort = 'Recent', libQuery = '';
+let libFilter = 'All', libSort = 'Recent', libQuery = '', libSeq = 0;
 const LIB_SORTS = ['Recent', 'New episodes', 'A–Z', 'Z–A', 'Watched', 'Unwatched'];
 function library() {
     const body = $('library-body');
@@ -4517,6 +5120,7 @@ function library() {
     const gridHolder = document.createElement('div');
     body.append(controls, gridHolder);
     const render = async () => {
+        const seq = ++libSeq;   // a newer render (another chip, sort, search, or the page opened again) drops this one's late repaint
         const st = pstate();
         gridHolder.innerHTML = '';
         const seen = new Set();
@@ -4533,7 +5137,7 @@ function library() {
         // "Hide watched titles" (Settings) — drop fully-watched movies and caught-up shows
         // from the grid. Movies = marked watched; shows = at least one episode watched AND
         // no new/unwatched episodes left (counts==0, only known after the async re-paint).
-        const hideWatched = PREF('hidewatched', false);
+        const hideWatched = PREF('hidewatched', false) && libSort !== 'Watched';   // that sort is for seeing them (same as the apps)
         const isFullyWatched = (t) => watched.has(t.id) && !eyeOff(st, t.id);   // same rule as the eye, on every app
         const paint = (counts) => {
             gridHolder.innerHTML = '';
@@ -4549,7 +5153,9 @@ function library() {
                 }
             }
             if (!shown.length) {
-                gridHolder.innerHTML = `<p class="muted" style="padding-top:1rem">${!libQuery && !['Watched', 'Unwatched'].includes(libSort)
+                gridHolder.innerHTML = `<p class="muted" style="padding-top:1rem">${!libQuery && hideWatched && list.length
+                    ? 'Everything here is watched and hidden. Sort by Watched to see it, or turn off Hide watched titles in Settings.'
+                    : !libQuery && !all.length
                     ? 'Your library is empty. Add titles with the + on any movie or show — they’ll live here.' : 'Nothing matches'}</p>`;
                 return;
             }
@@ -4571,7 +5177,7 @@ function library() {
         const counts = {};
         await primeEps(list.filter(t => t.type === 'series').map(t => t.id));
         await Promise.all(list.filter(t => t.type === 'series').map(async t => { counts[t.id] = await newEpisodeCount(t.id); }));
-        if ($('library-body') === body && (Object.values(counts).some(c => c > 0) || libSort === 'New episodes')) paint(counts);
+        if (seq === libSeq && gridHolder.isConnected && (Object.values(counts).some(c => c > 0) || libSort === 'New episodes')) paint(counts);
     };
     // chips repaint IN PLACE — rebuilding stole the search cursor
     const paintControls = () => {
@@ -4616,6 +5222,10 @@ function pstate() {
 const AVATARS = CK_CAT.AVATAR_CHOICES;   // same 24 as the TV app
 $('rail-profile').onclick = () => { if (!S.guest && S.token) profileManager(); };
 function switchProfile(p) {
+    // [FIX 2, Dec 31] another person: their banner comes down NOW (it stayed ~1 s and its Resume played the other one's show)
+    if (S.pid !== p.id) { clearInterval(_heroT); _heroT = 0; _heroItems = []; _heroIdx = 0; ++_heroGen; lastHeroKey = '';
+        const h = $('hero'); if (h) { h.innerHTML = ''; h.onclick = null; } }
+    { const r = $('set-prof')?.querySelector('.srow-value'); if (r) r.textContent = p.name; }   // [FIX 1] Settings -> Account says who is on
     S.pid = p.id; S.user = p.name; S.useg = `${p.name} #${String(p.id).slice(-4)}`;
     localStorage.setItem('ck-pid', p.id);
     $('prof-name').textContent = p.name; paintAvatar($('prof-avatar'), p);
@@ -4655,7 +5265,7 @@ function profileManager() {
                 del.title = 'Delete profile';
                 del.onclick = () => kidGate(null, async () => {
                     if (!(await ckAsk(`Delete profile "${p.name}"?`, 'Its watch history goes with it.', 'Delete', true))) return;
-                    S.state.profiles = profs.filter(x => x.id !== p.id);
+                    S.state.profiles = (S.state.profiles || []).filter(x => x.id !== p.id);   // the list in use now, not the one drawn
                     if (S.state.states) delete S.state.states[p.id];
                     // tombstone so the delete sticks across devices (server honors it on merge)
                     S.state.profilesRemoved = { ...(S.state.profilesRemoved || {}), [p.id]: Date.now() };
@@ -4670,7 +5280,8 @@ function profileManager() {
             const add = document.createElement('button'); add.className = 'ghost'; add.textContent = '+ Add profile';
             add.onclick = () => kidGate(null, () => editView(null));
             card.appendChild(add);
-        }
+        } else { const full = document.createElement('div'); full.style.cssText = 'font-size:.8rem;opacity:.7;margin-top:.5rem;text-align:center';
+            full.textContent = '5 profiles is the most. Delete one to add another.'; card.appendChild(full); }
     };
     const editView = (p) => {
         // no emoji / color pickers any more (AJ Dec 25): a new profile gets its first letter on
@@ -4684,7 +5295,7 @@ function profileManager() {
         // ── the picture: live preview + your own photo + faces / shows / movies + emoji (Dec 25) ──
         const prev = document.createElement('div');
         prev.style.cssText = 'width:5.5rem;height:5.5rem;font-size:2.6rem;margin:.7rem auto .5rem;flex:none';
-        const paintPrev = () => paintAvatar(prev, { id: p?.id || 'new', name: nameIn.value, avatar, color, pic });
+        const paintPrev = () => { paintAvatar(prev, { id: p?.id || 'new', name: nameIn.value, avatar, color, pic }); try { _pp(); } catch {} };
         nameIn.addEventListener('input', () => { if (/^[A-Za-z0-9]?$/.test(avatar)) { avatar = ([...nameIn.value.trim()][0] || '').toUpperCase(); paintPrev(); } });
         const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/*'; file.style.display = 'none';
         file.onchange = () => {
@@ -4700,12 +5311,15 @@ function profileManager() {
         };
         const upBtn = document.createElement('button'); upBtn.className = 'ghost'; upBtn.textContent = '📷 Upload a photo';
         upBtn.onclick = () => file.click();
+        const noPic = document.createElement('button'); noPic.className = 'ghost'; noPic.textContent = 'Remove picture';
+        noPic.onclick = () => { pic = ''; paintPrev(); noPic.style.display = 'none'; };
+        const _pp = paintPrev0 => { noPic.style.display = pic ? '' : 'none'; };
         const artBtn = document.createElement('button'); artBtn.className = 'ghost'; artBtn.textContent = 'Pick a face, show or movie';
         const art = document.createElement('div'); art.style.cssText = 'display:none;max-height:22rem;overflow-y:auto;text-align:left;margin:.3rem 0';
         const artRow = (title) => {
             const w = document.createElement('div'); w.style.display = 'none';
             const h = document.createElement('div'); h.textContent = title; h.style.cssText = 'font-weight:700;font-size:.85rem;margin:.6rem 0 .3rem';
-            const st = document.createElement('div'); st.style.cssText = 'display:flex;gap:.5rem;overflow-x:auto;padding-bottom:.3rem';
+            const st = document.createElement('div'); st.className = 'pic-strip';
             w.append(h, st); art.appendChild(w);
             return (items) => {
                 st.innerHTML = ''; w.style.display = items.length ? '' : 'none';
@@ -4744,6 +5358,7 @@ function profileManager() {
                     .map(p => ({ n: p.title.split(' (')[0], u: p.thumbnail.source.split('?')[0] }));
             } catch { return []; }
         };
+        artQ.enterKeyHint = 'search'; artQ.type = 'search';
         artQ.onkeydown = async (e) => {
             const q = artQ.value.trim(); if (e.key !== 'Enter' || q.length < 2) return;
             const [a, b] = await Promise.all([charGet(q), artGet('search/multi?include_adult=false&query=' + encodeURIComponent(q))]);
@@ -4802,6 +5417,7 @@ function profileManager() {
         let kid = !!p?.kid;
         const kidBtn = document.createElement('button'); kidBtn.className = 'ghost';
         const pinIn = document.createElement('input'); pinIn.inputMode = 'numeric'; pinIn.maxLength = 4;
+        pinIn.type = 'password'; pinIn.autocomplete = 'off';
         pinIn.placeholder = 'PIN — 4 numbers (optional)'; pinIn.value = p?.pin || '';
         const kidNote = document.createElement('div'); kidNote.style.cssText = 'font-size:.75rem;opacity:.7;margin:.2rem 0';
         kidNote.textContent = "Only G and PG movies and kids' shows. Add a PIN if you want one to be needed to leave this profile or change its settings; leave it empty for no PIN.";
@@ -4812,6 +5428,10 @@ function profileManager() {
             const name = nameIn.value.trim(); if (!name) return;
             if (!p || [...(p.avatar || '')].length <= 1 && /^[A-Za-z0-9]?$/.test(p.avatar || '')) avatar = [...name][0].toUpperCase();
             const pin = kid ? pinIn.value.trim() : '';
+            // a sync may have swapped the account's copy while this form was open: write to the one in use now,
+            // not to the old one that was dropped (edits vanished, Dec 29)
+            if (p) { const live = (S.state.profiles || []).find(x => x.id === p.id);
+                if (!live) { toast('That profile was deleted on another device'); return listView(); } p = live; }
             if (pin && !/^\d{4}$/.test(pin)) return toast('The PIN needs 4 numbers — or leave it empty for no PIN');
             S.state.profiles = S.state.profiles || [];
             // mt = edit stamp: server + apps keep the NEWEST edit on merge, so a stale
@@ -4824,6 +5444,11 @@ function profileManager() {
                 S.state.profiles.push(np);
                 S.state.states = S.state.states || {};
                 S.state.states[np.id] = {};
+                // a new profile picks its Home rows first, like the TV and phone; Kids goes straight to its own page
+                if (kid && pin) localStorage.setItem('ck-kidlock', np.id); else localStorage.removeItem('ck-kidlock');
+                switchProfile(np); pushAccount(); ov.remove();
+                if (kid) nav('home'); else { nav('settings'); shelfPicker(true); }
+                return;
             }
             pushAccount(); listView();
         };
@@ -4862,14 +5487,35 @@ async function pullAccount() {
     if (stateUnsent()) { await pushAccount(true); if (stateUnsent()) return null; }
     const seq = _saveSeq;
     const st = await acctJ(`${SERVICE}/tvapp/state?e=${encodeURIComponent(S.email)}&t=${encodeURIComponent(S.token)}&dev=${encodeURIComponent(ckDev())}`).catch(() => null);
-    return seq === _saveSeq ? st : null;
+    if (seq !== _saveSeq) return null;
+    if (keepNewerPicks(S.state, st)) setTimeout(pushAccount, 0);
+    return st;
+}
+// SETTINGS, ONE BY ONE (Dec 29): a save carries the whole list, so another device saving right after this one put its
+// old value back over what was just picked here. Each pick has its own time (prefsAt): one made here that is newer than
+// what the account holds for that setting goes back in, everything else comes from the account.
+const _picks = {};   // setting -> time, picked here and not yet seen back from the account
+function keepNewerPicks(mine, acc) {
+    const a = (mine.states || {})[S.pid], b = (acc?.states || {})[S.pid]; let up = false;
+    if (!a || !b || a === b) return false;
+    for (const [k, at] of Object.entries(a.prefsAt || {})) {
+        const had = (b.prefsAt || {})[k] || 0, fresh = _picks[k] === at; delete _picks[k];
+        if (!(at > had || (fresh && at === had))) continue;   // fresh = first look since the pick: the server may have dropped it as "not news"
+        b.prefsAt = { ...(b.prefsAt || {}), [k]: at };
+        const from = k === 'shelves' ? a : a.prefs || {}, to = k === 'shelves' ? b : (b.prefs = b.prefs || {});
+        if (JSON.stringify(from[k]) === JSON.stringify(to[k])) continue;
+        to[k] = from[k]; up = true;
+        if (k === 'accentColor') to.accentTs = from.accentTs;
+        if (k === 'shelves') to.shelvesTs = from.shelvesTs;
+    }
+    return up;
 }
 function stamp(map, id) { const m = map || {}; m[id] = Date.now(); return m; }
 // most-recent-first Continue list, cap 12 — same shape Store.pushContinue writes
 function pushContinueLocal(t) {
     const st = pstate();
     st.continue = [{ id: t.id, type: t.type, name: t.name, poster: t.poster || '' },
-        ...(st.continue || []).filter(x => x.id !== t.id)].slice(0, 12);
+        ...(st.continue || []).filter(x => x.id !== t.id)].slice(0, 100);   // cut to 12, the older ones left the row and came back with the next sync (AJ Dec 29)
     st.addedTs = stamp(st.addedTs, t.id);
     st.addedTs = stamp(st.addedTs, 'cw:' + t.id);   // a rewatch brings a hidden CW item back
 }
@@ -4880,21 +5526,24 @@ function toggleList(t) {
     else { st.watchlist.unshift({ id: t.id, type: t.type, name: t.name, poster: t.poster || '' }); st.addedTs = stamp(st.addedTs, t.id); st.addedTs = stamp(st.addedTs, 'wl:' + t.id); }
     pushAccount(); return !has;
 }
+// Marked watched BY HAND while it was in Continue Watching: it stays in the row, wearing the eye, until Clear Progress
+// (AJ Dec 29). Really watching something to the end still takes it off. "kp:" is as new as the mark itself for as long as
+// that hand-made mark is the last word. Same rule on Android and Apple.
+function keepInContinue(st, id) { if ((st.continue || []).some(x => x.id === id)) st.addedTs = { ...st.addedTs, ['kp:' + id]: Date.now() }; }
+const keptInContinue = (st, id) => { const a = st.addedTs || {}, k = +a['kp:' + id] || 0; return k > 0 && k >= (+a['wt:' + id] || 0); };
 function toggleWatchedTitle(t) {
     const st = pstate(); st.watchedIds = st.watchedIds || []; st.watchedTitles = st.watchedTitles || [];
     // its eye was off for a new episode: this press marks it watched AGAIN, it doesn't take the mark away
     if (st.watchedIds.includes(t.id) && eyeOff(st, t.id)) {
         const old = st.addedTs['wt:' + t.id], now = Date.now();
         for (const x of st.watchedIds) if (x.startsWith(t.id + ':') && st.addedTs['wt:' + x] === old) st.addedTs['wt:' + x] = now;
-        st.addedTs[t.id] = now; st.addedTs['wt:' + t.id] = now;
+        st.addedTs[t.id] = now; st.addedTs['wt:' + t.id] = now; keepInContinue(st, t.id);
         epsChanged(t.id); markShowEpisodes(st, t.id, true); pushAccount(); return true;
     }
     const has = st.watchedIds.includes(t.id);
     if (has) { st.watchedIds = st.watchedIds.filter(x => x !== t.id); st.watchedTitles = st.watchedTitles.filter(x => x.id !== t.id); st.removedTs = stamp(st.removedTs, 'wt:' + t.id); }
     else { st.watchedIds.push(t.id); st.watchedTitles.unshift({ id: t.id, type: t.type, name: t.name, poster: t.poster || '' }); st.addedTs = stamp(st.addedTs, t.id); st.addedTs = stamp(st.addedTs, 'wt:' + t.id); }
-    // a MOVIE marked watched is finished: it leaves Continue Watching (same as the phone and TV apps).
-    // A show stays, so its next new episode still brings it to the front
-    if (!has && t.type !== 'series' && (st.continue || []).some(x => x.id === t.id)) { st.continue = st.continue.filter(x => x.id !== t.id); st.removedTs = stamp(st.removedTs, 'cw:' + t.id); }
+    if (!has) keepInContinue(st, t.id);
     if (t.type === 'series') { epsChanged(t.id); markShowEpisodes(st, t.id, !has); }
     pushAccount(); return !has;
 }
@@ -4903,12 +5552,17 @@ function toggleWatchedTitle(t) {
 async function markShowEpisodes(st, id, on) {
     const at = (st.addedTs || {})['wt:' + id]; if (!at) return;
     if (!on) {
-        const gone = new Set((st.watchedIds || []).filter(x => x.startsWith(id + ':') && st.addedTs['wt:' + x] === at));
+        // 'sm:' = the time of a show mark that came off because one episode was un-marked. Marking that episode again
+        // gives the show a new time, but the episodes the first mark added still carry the old one
+        const by = [at, (st.addedTs || {})['sm:' + id]];
+        const gone = new Set((st.watchedIds || []).filter(x => x.startsWith(id + ':') && by.includes(st.addedTs['wt:' + x])));
         if (!gone.size) return;
         st.watchedIds = st.watchedIds.filter(x => !gone.has(x));
         gone.forEach(x => { st.removedTs = stamp(st.removedTs, 'wt:' + x); });
     } else {
-        let m = null; try { m = (await j(ckMeta('series', id)))?.meta; } catch {}
+        // the open show's own list first: its episodes get their eye at once, not after a request
+        let m = cur?.imdb === id && cur.meta?.videos?.length ? cur.meta : null;
+        if (!m) try { m = (await j(ckMeta('series', id)))?.meta; } catch {}
         if (!m) return;
         st = pstate(); if (!(st.watchedIds || []).includes(id)) return;   // taken off again meanwhile
         const have = new Set(st.watchedIds), now = Date.now();
@@ -4930,33 +5584,11 @@ function setRating(id, v) {
     pushAccount();
 }
 
-let titleRepaint = null;   // the open title / episode page: its Play / Resume buttons and Watched button
-// Settings → "Play buttons" (AJ Dec 30), OFF unless turned on, per profile, same on every device: a title shows Play / Resume and Start from beginning, and the
-// first stream plays. Hold or right-click a button (or an episode) → Stream list shows every stream. Off = the stream list, as before.
-const listOn = () => !PREF('playbtns', false);
-const CW_OPENS = [['Play', false], ['Episode list', true]];   // what a Continue Watching tile does; its own setting, whatever Play buttons is set to
-// the face of a Play / Resume button: round play mark, the word, and a small second line (episode, saved spot)
-const playQual = (b, st) => { if (!b) return; const q = String(st?.name || '').split('|').map(x => x.trim()).filter(Boolean).slice(1).join(' · '); if (q) b.dataset.q = q; else delete b.dataset.q; };   // what Play is about to play
-const playFace = (b, resume, sub) => { b.innerHTML = `<span class="pb-ic"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span><span class="pb-x"><span class="pb-t">${resume ? 'Resume' : 'Play'}</span>${sub ? `<span class="pb-s">${sub}</span>` : ''}</span>${b.dataset.q ? `<span class="pb-q${/cam|ts\b|telesync|screener|scr\b/i.test(b.dataset.q) ? ' cam' : ''}">${b.dataset.q}</span>` : ''}`; b.setAttribute('aria-label', (resume ? 'Resume ' : 'Play ') + (sub || '')); };
-const RESTART_FACE = '<svg class="rb-ic" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg><span>Start from beginning</span>';
-const HOLD_SAY = () => (matchMedia('(pointer:coarse)').matches ? 'Hold' : 'Right-click');
-const listFlip = () => { SETPREF('playbtns', listOn()); if (!listOn()) toast(HOLD_SAY() + ' Play to see the stream list'); };
-/** Hold (touch) or right-click a Play button: the stream list is still one step away. */
-function holdList(el, show) {
-    if (!el || el._hl) { if (el) el._hl = show; return; } el._hl = show;
-    const menu = () => openSheet(el.textContent.replace(/^[▶↺]\s*/, ''), [{ icon: '☰', label: 'Stream list', onClick: () => el._hl() }]);
-    el.oncontextmenu = (ev) => { ev.preventDefault(); menu(); };
-    let hold = 0, held = false;
-    el.addEventListener('touchstart', () => { held = false; hold = setTimeout(() => { held = true; menu(); }, 550); }, { passive: true });
-    for (const k of ['touchmove', 'touchend', 'touchcancel']) el.addEventListener(k, () => clearTimeout(hold), { passive: true });
-    el.addEventListener('click', (ev) => { if (held) { held = false; ev.stopImmediatePropagation(); ev.preventDefault(); } }, true);
-}
-
 // ---------- settings — EXACT page parity with the phone/Firestick (MainActivity
 // showSettings / showPlayerSettings / showShelfPicker / showAddons / showAbout) ----------
 // local key ↔ account prefs key (the tvstate prefs blob every device shares)
 const PREF_MAP = { autonext: 'autoplayNext', subscale: 'subScale', blur: 'blurUnwatched', titles: 'showTitles',
-                   seek: 'seekStep', stilleps: 'stillEps', playbtns: 'playButtons', cwtitle: 'cwTitlePage', sublang: 'subLang', audlang: 'audioLang', subbg: 'subBg',
+                   seek: 'seekStep', stilleps: 'stillEps', cwtitle: 'cwTitlePage', sublang: 'subLang', audlang: 'audioLang', subbg: 'subBg',
                    suboutline: 'subOutline', subpos: 'subPos',
                    // per-profile accent color (AJ Oct 23 parity) — rides the same synced prefs
                    // blob, so changing it on any device follows you to every device
@@ -4969,7 +5601,10 @@ const PREF_MAP = { autonext: 'autoplayNext', subscale: 'subScale', blur: 'blurUn
                    // SAME synced names the Android app reads, so a flip follows you across devices
                    top10: 'top10Row', guidesports: 'guideSports',
                    // live scores + favorite teams (Dec 25) — same synced names as the Android app
-                   scores: 'liveScores', favteams: 'favTeams', favteamsts: 'favTeamsTs' };
+                   scores: 'liveScores', favteams: 'favTeams', favteamsts: 'favTeamsTs',
+                   // anime: one title watched its own way { imdb id: "dub" | "sub" } -- travels whole, like any setting.
+                   // (playButtons and animeAudio are NOT here: they carry a "chosen" marker, see CHOSEN / chosenMerge)
+                   animeshow: 'animeAudioShow' };
 // the tab names every app saves ("Live TV"), next to the short ones this page uses
 const LAND_ACC = { home: 'Home', livetv: 'Live TV', library: 'Library' };
 const LAND_LOC = { Home: 'home', 'Live TV': 'livetv', Library: 'library' };
@@ -4989,6 +5624,7 @@ const SETPREF = (k, v) => {
     if (!S.guest && PREF_MAP[k]) {
         const st = pstate(); st.prefs = st.prefs || {};
         st.prefs[PREF_MAP[k]] = prefOut(PREF_MAP[k], v);
+        st.prefsAt = stamp(st.prefsAt, PREF_MAP[k]); _picks[PREF_MAP[k]] = st.prefsAt[PREF_MAP[k]];
         // the apps only take a colour that is newer than their own: say when it was picked
         if (k === 'accent' || k === 'accentname') st.prefs.accentTs = Date.now();
         pushAccount();
@@ -5008,6 +5644,18 @@ function applyAccountPrefs() {
         if (S.guest || !who) continue;
         if (!same) { localStorage.removeItem('ckp-' + loc); continue; }
         try { (st.prefs = st.prefs || {})[acc] = prefOut(acc, JSON.parse(mine)); up = true; } catch { localStorage.removeItem('ckp-' + loc); }
+    }
+    // settings with a "chosen" marker (Play buttons, anime audio): the account's value only when its marker is there
+    for (const c of CHOSEN) {
+        const get = (k) => { try { return JSON.parse(localStorage.getItem('ckp-' + k) ?? 'null'); } catch { return null; } };
+        const r = chosenMerge(c, { v: get(c.loc), set: get(c.set) }, { v: pr[c.acc], set: pr[c.accSet] }, same || S.guest || !who);
+        if (r.set) { localStorage.setItem('ckp-' + c.loc, JSON.stringify(r.v)); localStorage.setItem('ckp-' + c.set, 'true'); }
+        else { localStorage.removeItem('ckp-' + c.loc); localStorage.removeItem('ckp-' + c.set); }
+        if (!r.out || S.guest || !who) continue;
+        st.prefs = st.prefs || {};
+        if (st.prefs[c.acc] === r.out.v && (st.prefs[c.accSet] === true) === r.out.set && st.prefs[c.accSet] !== undefined) continue;
+        st.prefs[c.acc] = r.out.v; st.prefs[c.accSet] = r.out.set;   // never chosen: the default rides along with the next save, it is not news by itself
+        if (r.push) up = true;
     }
     if (who) localStorage.setItem('ck-prefpid', who);
     if (up) pushAccount();
@@ -5038,7 +5686,15 @@ function accentPicker() {
 function settingRow(label, value, onClick) {
     const r = document.createElement('div'); r.className = 'srow';
     r.innerHTML = `<span class="srow-label">${label}</span><span class="srow-value">${value || ''}</span><span class="srow-chev">›</span>`;
-    if (onClick) r.onclick = onClick; else r.classList.add('static');
+    if (onClick) { r.onclick = onClick; r.tabIndex = 0; r.setAttribute('role', 'button'); } else r.classList.add('static');
+    return r;
+}
+/** A setting with choices: a drop-down in place. opts = [[label, value], …] */
+function selectRow(label, opts, cur, onPick) {
+    const r = settingRow(label, ''), sel = document.createElement('select'); sel.className = 'srow-select'; sel.setAttribute('aria-label', label);
+    opts.forEach(([t, v], i) => sel.add(new Option(t, i, false, v === cur)));
+    sel.onchange = () => onPick(opts[+sel.value][1]);
+    r.querySelector('.srow-value').replaceWith(sel); r.querySelector('.srow-chev').remove(); r.classList.add('static');
     return r;
 }
 function sectionText(t) {
@@ -5052,7 +5708,9 @@ function toggleRow(label, getOn, flip) {
     // a real switch (AJ Dec 25 "do the switches too") — flips in place, no page rebuild
     const r = document.createElement('div'); r.className = 'srow';
     r.innerHTML = `<span class="srow-label">${label}</span><span class="sw${getOn() ? ' on' : ''}"><i></i></span>`;
-    r.onclick = () => { flip(); r.querySelector('.sw').classList.toggle('on', !!getOn()); };
+    const say = () => r.setAttribute('aria-checked', !!getOn());
+    r.tabIndex = 0; r.setAttribute('role', 'switch'); say();
+    r.onclick = () => { flip(); r.querySelector('.sw').classList.toggle('on', !!getOn()); say(); };
     return r;
 }
 // SETTINGS (Dec 26, parity with the TV app): categories instead of one long list — Account
@@ -5061,7 +5719,7 @@ let settingsCat = 'Account';
 function renderSettings() {
     const body = $('settings-body');
     body.innerHTML = '';
-    const G = {}; const ORDER = ['Account', 'Profile', 'Home', 'Live TV & Sports', 'Playback', 'Look', 'Notifications', 'Help & About'];
+    const G = {}; const ORDER = ['Account', 'Home', 'Live TV & Sports', 'Playback', 'Look', 'Notifications', 'Help & About'];
     const ICON = { 'Account': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12.65,10C11.83,7.67 9.61,6 7,6c-3.31,0 -6,2.69 -6,6s2.69,6 6,6c2.61,0 4.83,-1.67 5.65,-4H17v4h4v-4h2v-4H12.65zM7,14c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z"/></svg>', 'Profile': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,12c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4zM12,14c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z"/></svg>', 'Home': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>', 'Live TV & Sports': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M21 6h-7.59l3.29,-3.29L16 2l-4 4-4,-4-.71.71L10.59 6H3c-1.1 0,-2 .89,-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2,-.9 2,-2V8c0,-1.11,-.9,-2,-2,-2zm0 14H3V8h18v12zM9 10v8l7,-4z"/></svg>', 'Playback': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M8,5v14l11,-7z"/></svg>', 'Look': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,3c-4.97,0 -9,4.03 -9,9s4.03,9 9,9c0.83,0 1.5,-0.67 1.5,-1.5 0,-0.39 -0.15,-0.74 -0.39,-1.01 -0.23,-0.26 -0.38,-0.61 -0.38,-0.99 0,-0.83 0.67,-1.5 1.5,-1.5H16c2.76,0 5,-2.24 5,-5 0,-4.42 -4.03,-8 -9,-8zM6.5,12c-0.83,0 -1.5,-0.67 -1.5,-1.5S5.67,9 6.5,9 8,9.67 8,10.5 7.33,12 6.5,12zM9.5,8C8.67,8 8,7.33 8,6.5S8.67,5 9.5,5s1.5,0.67 1.5,1.5S10.33,8 9.5,8zM14.5,8c-0.83,0 -1.5,-0.67 -1.5,-1.5S13.67,5 14.5,5s1.5,0.67 1.5,1.5S15.33,8 14.5,8zM17.5,12c-0.83,0 -1.5,-0.67 -1.5,-1.5S16.67,9 17.5,9s1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5z"/></svg>', 'Notifications': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.89,2 2,2zM18,16v-5c0,-3.07 -1.64,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.63,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"/></svg>', 'Help & About': '<svg viewBox="0 0 24 24" class="ck-ic" aria-hidden="true"><path d="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,19h-2v-2h2v2zM15.07,11.25l-0.9,0.92C13.45,12.9 13,13.5 13,15h-2v-0.5c0,-1.1 0.45,-2.1 1.17,-2.83l1.24,-1.26c0.37,-0.36 0.59,-0.86 0.59,-1.41 0,-1.1 -0.9,-2 -2,-2s-2,0.9 -2,2H8c0,-2.21 1.79,-4 4,-4s4,1.79 4,4c0,0.88 -0.36,1.68 -0.93,2.25z"/></svg>' };
     const add = (cat, el) => { (G[cat] = G[cat] || []).push(el); return el; };
     // user card — avatar circle + who you are + access line
@@ -5077,6 +5735,8 @@ function renderSettings() {
     if (S.guest || !S.email) card.onclick = () => { localStorage.removeItem('ck'); location.reload(); };
     add('Account', card);
     if (!S.guest && S.email) {
+        // [FIX 1, Dec 31] the profile button is hidden on phones ("it lives in Settings") but Settings never had it
+        { const r = settingRow('Switch profile', S.user || '', () => profileManager()); r.id = 'set-prof'; add('Account', r); }
         add('Account', settingRow('Sync library now', '', async () => {
             toast('Syncing…');
             const st = await pullAccount();
@@ -5091,12 +5751,11 @@ function renderSettings() {
             if (!r?.ok) { toast("Couldn't delete — check your connection"); return; }
             localStorage.removeItem('ck'); location.reload();
         }));
-        add('Profile', settingRow('Profiles — name, picture, switch', S.user || '', () => profileManager()));
     }
     const st = pstate();
     const shelves = (st.shelves && st.shelves.length) ? st.shelves : CK_CAT.DEFAULT_SHELVES;
     add('Home', settingRow('Shelves', `${shelves.length} shelves`, () => shelfPicker()));
-    add('Home', settingRow('Reorder shelves', 'Set the order they show on Home', () => shelfReorder()));
+    add('Home', settingRow('Shelf order', '', () => shelfReorder()));
     // Top 10 Today row toggle — addon users only. OFF yanks the LIVE row now — Home isn't
     // rebuilt on nav, so waiting for the next home() would bring it back ("it came back").
     if (hasService()) add('Home', toggleRow('Top 10 Today on Home', () => PREF('top10', true), () => {
@@ -5104,16 +5763,7 @@ function renderSettings() {
         if (!top10HolderEl || !top10HolderEl.isConnected) return;
         if (PREF('top10', true)) top10Row(top10HolderEl); else top10HolderEl.innerHTML = '';
     }));
-    // cycles Home → Live TV → Library; stored as the nav key — updates in place, no re-render
-    const LANDING = [['home', 'Home'], ['livetv', 'Live TV'], ['library', 'Library']];
-    const landRow = settingRow('Open app on',
-        (LANDING.find(x => x[0] === PREF('landingtab', 'home')) || LANDING[0])[1], () => {
-            const cur = LANDING.find(x => x[0] === PREF('landingtab', 'home')) || LANDING[0];
-            const next = LANDING[(LANDING.indexOf(cur) + 1) % LANDING.length];
-            SETPREF('landingtab', next[0]);
-            const v = landRow.querySelector('.srow-value'); if (v) v.textContent = next[1];
-        });
-    add('Home', landRow);
+    add('Home', selectRow('Open app on', [['Home', 'home'], ['Live TV', 'livetv'], ['Library', 'library']], PREF('landingtab', 'home'), v => SETPREF('landingtab', v)));
     add('Home', toggleRow('Hide watched titles', () => PREF('hidewatched', false),
         () => SETPREF('hidewatched', !PREF('hidewatched', false))));
     // Live TV rows only for plans that have Live TV (display-only: access is decided
@@ -5130,7 +5780,7 @@ function renderSettings() {
                 () => SETPREF('guidesports', !PREF('guidesports', true))));
         }).catch(() => {});
     }
-    if (hasService()) add('Playback', settingRow('Player', '', () => playerSettings()));
+    if (hasService()) playerRows(el => add('Playback', el));   // right on the page, like the TV and phone (AJ Dec 30)
     add('Look', settingRow('Accent color', PREF('accentname', '') || 'Royal (default)', () => accentPicker()));
     add('Look', toggleRow('Show titles under posters', () => PREF('titles', true),
         () => SETPREF('titles', !PREF('titles', true))));
@@ -5155,6 +5805,8 @@ function renderSettings() {
         pane.innerHTML = '';
         const t = document.createElement('h3'); t.className = 'set2-title'; t.textContent = c; pane.appendChild(t);
         for (const el of G[c]) pane.appendChild(el);
+        const b = list.querySelector('.set2-cat.on');
+        if (b && list.scrollWidth > list.clientWidth) list.scrollLeft = b.offsetLeft - list.offsetLeft - (list.clientWidth - b.offsetWidth) / 2;
     };
     for (const c of cats) {
         const b = document.createElement('button'); b.className = 'set2-cat'; b.dataset.c = c;
@@ -5166,63 +5818,36 @@ function renderSettings() {
     show(settingsCat);
 }
 function settingsSub(title, build) {
-    const body = $('settings-body');
+    const body = $('settings-body'); subRedo = null;
+    // its own browser Back step, once per visit
+    if (!$('set-back') && !window.ck?.isDesktop && !/[?&]tv=/.test(location.search)) try { history.pushState({ ckp: 'settings' }, ''); navDepth++; } catch {}
     body.innerHTML = '';
-    const back = document.createElement('button'); back.className = 'ghost small'; back.textContent = '‹ Back';
+    const back = document.createElement('button'); back.id = 'set-back'; back.className = 'ghost small'; back.textContent = '‹ Back';
     back.onclick = () => renderSettings();
     body.appendChild(back);
     const h = document.createElement('h2'); h.textContent = title; body.appendChild(h);
     build(body);
 }
-/** Player page (subtitles / audio / playback) — same rows as the Firestick's. */
-function playerSettings() {
-    settingsSub('Player', (body) => {
-        body.appendChild(sectionText('SUBTITLES'));
-        // live sample: shows exactly what the options below produce
-        const sample = document.createElement('div'); sample.className = 'sub-sample';
-        const paintSample = () => {
-            const scale = PREF('subscale', 1.0);
-            sample.innerHTML = `<span style="font-size:${(15 * scale).toFixed(1)}px;
-                ${PREF('suboutline', true) ? 'text-shadow:0 0 5px #000,1px 1px 2px #000;' : ''}
-                ${PREF('subbg', false) ? 'background:#000000B3;padding:2px 8px;' : ''}
-                margin-bottom:${({ 0: 10, 1: 26, 2: 46 })[PREF('subpos', 0)] || 10}px">This is what subtitles will look like</span>`;
-        };
-        paintSample();
-        body.appendChild(sample);
-        const sizes = [['Small', 0.8], ['Normal', 1.0], ['Large', 1.3], ['Huge', 1.6]];
-        const rebuild = () => playerSettings();
-        const curSize = sizes.find(x => Math.abs(x[1] - PREF('subscale', 1.0)) < .01) || sizes[1];
-        body.appendChild(settingRow('Subtitle size', curSize[0], () => {
-            const next = sizes[(sizes.indexOf(curSize) + 1) % sizes.length];
-            SETPREF('subscale', next[1]); rebuild();
-        }));
-        // AJ Sep 11: English or Off, nothing else — bg/outline/position/audio ride good
-        // defaults (outline on, no box, normal pos, English audio server-gated).
-        body.appendChild(settingRow('Subtitles', PREF('sublang', 'off') === 'off' ? 'Off' : 'English', () => {
-            SETPREF('sublang', PREF('sublang', 'off') === 'en' ? 'off' : 'en'); rebuild();
-        }));
-        body.appendChild(sectionText('PLAYBACK'));
-        body.appendChild(settingRow('Autoplay next episode', PREF('autonext', true) ? 'On' : 'Off', () => {
-            SETPREF('autonext', !PREF('autonext', true)); rebuild();
-        }));
-        body.appendChild(toggleRow('Play Buttons Instead of Streams List', () => !listOn(), listFlip));
-        const cwRow = settingRow('Continue Watching opens', '');
-        const cwSel = document.createElement('select'); cwSel.className = 'srow-select'; cwSel.setAttribute('aria-label', 'Continue Watching opens');
-        CW_OPENS.forEach(([t, v], i) => cwSel.add(new Option(t, i, false, v === !!PREF('cwtitle', false))));
-        cwSel.onchange = () => SETPREF('cwtitle', CW_OPENS[+cwSel.value][1]);
-        cwRow.querySelector('.srow-value').replaceWith(cwSel); cwRow.querySelector('.srow-chev').remove();
-        body.appendChild(cwRow);
-        const askRow = settingRow('Ask "Are you still watching?"', '');
-        const askSel = document.createElement('select'); askSel.className = 'srow-select';
-        stillOpts().forEach(([t, n]) => askSel.add(new Option(t, n, false, n === stillEps())));
-        askSel.onchange = () => SETPREF('stilleps', +askSel.value);
-        askRow.querySelector('.srow-value').replaceWith(askSel); askRow.querySelector('.srow-chev').remove();
-        body.appendChild(askRow);
-        body.appendChild(settingRow('Seek step', `${PREF('seek', 10)}s`, () => {
-            const steps = [5, 10, 15, 30];
-            SETPREF('seek', steps[(steps.indexOf(PREF('seek', 10)) + 1) % steps.length]); rebuild();
-        }));
-    });
+/** Playback: how episodes start, then subtitles with a live sample. */
+function playerRows(put) {
+    put(toggleRow('Autoplay next episode', () => PREF('autonext', true), () => SETPREF('autonext', !PREF('autonext', true))));
+    put(selectRow('Ask "Are you still watching?"', stillOpts(), stillEps(), v => SETPREF('stilleps', v)));
+    put(toggleRow('Play Buttons Instead of Streams List', () => !listOn(), listFlip));
+    put(selectRow('Continue Watching opens', CW_OPENS, !!PREF('cwtitle', false), v => SETPREF('cwtitle', v)));
+    put(selectRow('Anime audio', ANIME_OPTS, animeAudio(), v => SETCHOSEN('animeaudio', v)));
+    put(selectRow('Seek step', [5, 10, 15, 30].map(n => [n + ' seconds', n]), PREF('seek', 10), v => SETPREF('seek', v)));
+    put(sectionText('SUBTITLES'));
+    const sample = document.createElement('div'); sample.className = 'sub-sample';
+    const paint = () => {
+        sample.innerHTML = `<span style="font-size:${(15 * PREF('subscale', 1.0)).toFixed(1)}px;
+            ${PREF('suboutline', true) ? 'text-shadow:0 0 5px #000,1px 1px 2px #000;' : ''}
+            ${PREF('subbg', false) ? 'background:#000000B3;padding:2px 8px;' : ''}
+            margin-bottom:${({ 0: 10, 1: 26, 2: 46 })[PREF('subpos', 0)] || 10}px">This is what subtitles will look like</span>`;
+    };
+    const sizes = [['Small', 0.8], ['Normal', 1.0], ['Large', 1.3], ['Huge', 1.6]];
+    put(toggleRow('Subtitles (English)', () => PREF('sublang', 'off') !== 'off', () => SETPREF('sublang', PREF('sublang', 'off') === 'off' ? 'en' : 'off')));
+    put(selectRow('Subtitle size', sizes, (sizes.find(x => Math.abs(x[1] - PREF('subscale', 1.0)) < .01) || sizes[1])[1], v => { SETPREF('subscale', v); paint(); }));
+    paint(); put(sample);
 }
 // current enabled shelves as an ORDERED array (the user's line-up), valid labels only
 function shelfOrder() {
@@ -5230,20 +5855,23 @@ function shelfOrder() {
     const src = (st.shelves && st.shelves.length) ? st.shelves : CK_CAT.DEFAULT_SHELVES;
     return src.filter(l => CK_CAT.SHELF_CATALOG.some(r => r.label === l));
 }
-/** "Shelves": pick which rows are on (numbered as you pick). Reorder is its own screen. */
-function shelfPicker() {
-    settingsSub('Shelves', (body) => {
+/** "Shelves": pick which rows are on, name left and check right like the TV and phone. The order is its own screen. */
+function shelfPicker(first) {
+    settingsSub(first ? 'Pick your shelves' : 'Shelves', (body) => {
         const note = document.createElement('p'); note.className = 'muted';
-        note.textContent = 'Turn rows on or off — the number shows where each lands on Home. For You is always on. Reorder them in Settings → Reorder shelves.';
+        note.textContent = 'Pick the rows you want on Home. For You is always on.';
         body.appendChild(note);
-        const st = pstate();
+        const done = () => { const b = document.createElement('button'); b.className = 'primary'; b.textContent = 'Done'; b.style.margin = '.4rem 0 1rem'; b.onclick = () => nav('home'); body.appendChild(b); };
+        if (first) { $('set-back').style.display = 'none'; done(); }   // kept but hidden: a sync looks for it before redrawing Settings
+        else body.appendChild(settingRow('Change the order', '', () => shelfReorder(true)));
         const order = shelfOrder();
+        subRedo = () => shelfPicker(first);
         const chips = [];
-        const persist = () => { st.shelves = order.slice(); pushAccount(); };
+        const persist = () => { const st = pstate(); st.shelves = order.slice(); st.prefsAt = stamp(st.prefsAt, 'shelves'); st.shelvesTs = st.prefsAt.shelves; pushAccount(); };
         const repaint = () => chips.forEach(({ el, label }) => {
             const i = order.indexOf(label);
             el.className = 'chip shelf' + (i >= 0 ? ' on' : '');
-            el.textContent = (i >= 0 ? (i + 1) + '. ' : '') + label;
+            el.innerHTML = '<span></span><i></i>'; el.firstChild.textContent = label; el.setAttribute('aria-pressed', i >= 0);
         });
         const G = CK_CAT.SHELF_GROUPS;
         const inG = (label, g) => G[g].includes(label);
@@ -5269,18 +5897,20 @@ function shelfPicker() {
         section('STREAMING SERVICES', all.filter(r => inG(r.label, 'providers')));
         section('CHANNELS & ANIME', all.filter(r => inG(r.label, 'channels')));
         section('GENRES', all.filter(r => inG(r.label, 'genres')));
+        if (first) done();
         repaint();
     });
 }
-/** "Reorder shelves": drag rows up/down to set the Home order. Persists + syncs. */
-function shelfReorder() {
-    settingsSub('Reorder shelves', (body) => {
+/** "Shelf order": drag rows up/down to set the Home order. Persists + syncs. */
+function shelfReorder(fromPicker) {
+    settingsSub('Shelf order', (body) => {
+        if (fromPicker) body.querySelector('button').onclick = () => shelfPicker();
         const note = document.createElement('p'); note.className = 'muted';
-        note.textContent = 'Drag a shelf to change where it shows on Home. For You always stays on top.';
+        note.textContent = 'This is the order they show on Home. Drag one, or use the arrows.';
         body.appendChild(note);
-        const st = pstate();
         let order = shelfOrder();
-        const persist = () => { st.shelves = order.slice(); pushAccount(); };
+        subRedo = () => shelfReorder(fromPicker);
+        const persist = () => { const st = pstate(); st.shelves = order.slice(); st.prefsAt = stamp(st.prefsAt, 'shelves'); st.shelvesTs = st.prefsAt.shelves; pushAccount(); };
         const list = document.createElement('div'); list.className = 'reorder-list';
         let dragEl = null;
         const renumber = () => [...list.querySelectorAll('.reorder-row')].forEach((r, i) => {
@@ -5297,7 +5927,7 @@ function shelfReorder() {
         });
         const rowEl = (label) => {
             const row = document.createElement('div'); row.className = 'reorder-row'; row.dataset.label = label;
-            row.innerHTML = `<span class="grip">⋮⋮</span><span class="num"></span><span class="rl">${label}</span>`;
+            row.innerHTML = `<span class="grab" aria-hidden="true"></span><span class="num"></span><span class="rl">${label}</span>`;
             const btns = document.createElement('span'); btns.className = 'ro-btns';
             const up = document.createElement('button'); up.textContent = '▲'; up.className = 'ghost small';
             up.onclick = (e) => { e.stopPropagation(); const p = row.previousElementSibling; if (p && p.classList.contains('reorder-row')) { list.insertBefore(row, p); commitFromDOM(); } };
@@ -5309,16 +5939,19 @@ function shelfReorder() {
             // (CSS) lets a touch drag reorder instead of scrolling the page. (AJ Sep 15)
             row.addEventListener('pointerdown', (e) => {
                 if (e.target.tagName === 'BUTTON') return;
+                if (e.pointerType === 'touch' && !e.target.classList.contains('grab')) return;   // a finger on the row scrolls the page
                 e.preventDefault();
                 dragEl = row; row.classList.add('dragging');
                 // document-level listeners fire no matter what's under the pointer AND survive
                 // moving the dragged element in the DOM (setPointerCapture gets released on a
                 // DOM move in Chrome — that's what killed the drag). (AJ Sep 15)
-                const move = (ev) => {
-                    const after = rowUnder(ev.clientY);
-                    if (after) list.insertBefore(dragEl, after); else list.appendChild(dragEl);
-                };
-                const end = () => {
+                let lastY = e.clientY; const sc = $('content');
+                const place = () => { if (!dragEl) return; const after = rowUnder(lastY);
+                    if (after ? after !== dragEl.nextElementSibling : dragEl !== list.lastElementChild) list.insertBefore(dragEl, after || null); };
+                const move = (ev) => { lastY = ev.clientY; place(); };
+                const edge = setInterval(() => { const b = sc.getBoundingClientRect(), up = b.top + 70 - lastY, dn = lastY - (b.bottom - 70);
+                    if (up > 0 || dn > 0) { sc.scrollTop += up > 0 ? -Math.min(14, 3 + up / 6) : Math.min(14, 3 + dn / 6); place(); } }, 16);
+                const end = () => { clearInterval(edge);
                     if (dragEl) dragEl.classList.remove('dragging');
                     dragEl = null;
                     document.removeEventListener('pointermove', move);
@@ -5461,6 +6094,7 @@ function aboutPage() {
         const h = Math.max(40, Math.min(96, Math.round(r.height) - 10));   // paddle hugs short chip rows too
         const y = Math.round(r.top + (r.height - h) / 2);
         for (const b of [L, R]) { b.style.height = h + 'px'; b.style.top = y + 'px'; }
+        for (const b of [L, R]) b.style.zIndex = cur.closest('#prof-ov, #ck-sheet, .ck-ask, #accent-ov, #web-player') ? 500 : '';   // a pop-up's rows too, not behind it
         L.style.left = Math.round(r.left + 6) + 'px';
         R.style.left = Math.round(r.right - 44) + 'px';
         const max = cur.scrollWidth - cur.clientWidth;
