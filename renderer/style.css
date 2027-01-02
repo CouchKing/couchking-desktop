@@ -265,7 +265,11 @@ select:focus, select:hover { border-color:var(--accent); }
 #web-player .wp-clock { color:#fff; font-weight:800; font-size:1rem; text-shadow:0 1px 6px #000; }
 #web-player .wp-ends { color:#d8d5ea; font-weight:700; font-size:.8rem; text-shadow:0 1px 6px #000; }
 /* custom subtitle block: CENTERED, readable width — never native full-screen-wide cues */
+/* ONE SUBTITLE FONT EVERYWHERE (Jan 2 2027, AJ): Inter semi-bold (free, made for screens) instead of
+   whatever each computer had; other alphabets fall back to the system font */
+@font-face { font-family:'CK Subs'; src:url('inter-600.woff2') format('woff2'); font-weight:600; font-style:normal; font-display:swap; }
 #web-player .wp-cue { position:absolute; left:0; right:0; margin:0 auto; width:fit-content; bottom:var(--cueb,9vh); max-width:68%;
+                      font-family:'CK Subs',-apple-system,'Segoe UI',Roboto,sans-serif; letter-spacing:.01em;
                       color:#fff; font-weight:600; text-align:center; line-height:1.35; white-space:pre-line;
                       padding:.15em .45em; border-radius:6px; z-index:5; pointer-events:none; display:none; }
 /* big honest caching readout over the purple waiting clip (AJ Dec 7: % + seconds ON the

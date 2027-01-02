@@ -297,10 +297,12 @@
             const SIZES = [[.8, 'Small'], [1.0, 'Normal'], [1.3, 'Large'], [1.6, 'Huge']];
             let sizeIx = Math.max(0, SIZES.findIndex(x => Math.abs(x[0] - subScale) < .01));
             const styleCue = () => {
-                cueEl.style.fontSize = `min(${(3.4 * SIZES[sizeIx][0]).toFixed(2)}vh, ${(4.6 * SIZES[sizeIx][0]).toFixed(2)}vw)`;   // a phone held upright: by its width, not its height
+                cueEl.style.fontSize = `min(${(2.72 * SIZES[sizeIx][0]).toFixed(2)}vh, ${(3.68 * SIZES[sizeIx][0]).toFixed(2)}vw)`;   // Jan 2 2027 (AJ): with the new font, what was Small is Normal; every step is a fifth smaller
+                  // a phone held upright: by its width, not its height
                 cueEl.style.background = subBg ? 'rgba(0,0,0,.75)' : 'transparent';
                 cueEl.style.textShadow = subOutline
-                    ? '0 0 5px #000, 0 0 5px #000, 1px 1px 2px #000, -1px -1px 2px #000' : 'none';
+                    ? '0 0 5px #000, 0 0 5px #000, 1px 1px 2px #000, -1px -1px 2px #000'
+                    : (subBg ? 'none' : '0 2px 5px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6)');   // outline off: a soft shadow, never bare white on a bright scene
                 cueEl.style.setProperty('--cueb', ({ 0: '9vh', 1: '16vh', 2: '24vh' })[subPos] || '9vh');   // the stylesheet lifts it over the controls
             };
             styleCue();
