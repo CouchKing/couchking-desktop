@@ -2049,7 +2049,7 @@ function markState(t) {
     return { inList, isDone };
 }
 function posterEl(t, opts = {}) {
-    const d = document.createElement('div'); d.className = 'poster';
+    const d = document.createElement('div'); d.className = 'poster'; d.dataset.tid = t.id;
     const st = pstate();
     const hasBar = opts.pct >= 2 && opts.pct <= 97;
     const { inList, isDone } = markState(t);
@@ -2532,6 +2532,8 @@ function dismissNewEpsBadge(titleId, meta) {
         newEpCache[titleId] = 0;
         pushAccount();
     }
+    // the "+N" comes off the posters already drawn (AJ Jan 1: it stayed until Home was refreshed)
+    try { document.querySelectorAll('.poster .badge-new').forEach(b => { if (b.closest('.poster')?.dataset.tid === titleId) b.remove(); }); } catch {}
 }
 
 // ---------- home ----------
