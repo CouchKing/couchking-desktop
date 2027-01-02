@@ -2215,13 +2215,32 @@ function openSheet(title, items) {
     }
     rcAt = null;
 }
-function addRow(label, items, opts, holder) {
+function addRow(label, items, opts, holder, lazy) {
     if (kidProfile()) items = (items || []).filter(kidAllowed);   // Kids: only cleared titles ever show
     if (!items?.length) return;
     const rows = holder || document.querySelector('#view-home .rows');
     if (label) { const l = document.createElement('div'); l.className = 'row-label'; l.textContent = label; rows.appendChild(l); }
     const s = document.createElement('div'); s.className = 'strip';
-    for (const t of items) s.appendChild(posterEl(t, typeof opts === 'function' ? opts(t) : (opts || {})));
+    const mk = t => posterEl(t, typeof opts === 'function' ? opts(t) : (opts || {}));
+    // HOME SHELVES BUILD AS YOU GO (Jan 1 2027, AJ: first load slow, scroll lags until posters are in):
+    // a shelf used to build all of its 60-400 tiles at once (~3,500 on Home), so the ones on screen waited
+    // behind thousands that were not. Now: the first 24, and 24 more each time the row is scrolled to within
+    // two and a half widths of its end. Every other caller builds everything, as before.
+    let i = 0;
+    const more = n => {
+        const f = document.createDocumentFragment();
+        for (let k = 0; k < n && i < items.length; k++, i++) f.appendChild(mk(items[i]));
+        s.appendChild(f);
+    };
+    more(lazy ? 24 : items.length);
+    if (i < items.length) {
+        const on = () => {
+            if (s.scrollLeft + s.clientWidth * 2.5 < s.scrollWidth) return;
+            more(24);
+            if (i >= items.length) s.removeEventListener('scroll', on);
+        };
+        s.addEventListener('scroll', on, { passive: true });
+    }
     rows.appendChild(s);
 }
 async function tmdbRow(kind, path, pages = 3, cap = 0) {
@@ -3108,7 +3127,7 @@ async function home() {
     const fill = (holder, label, items) => {
         if (!items?.length) { holder.remove(); return; }
         holder.innerHTML = '';
-        addRow(label, items, null, holder);
+        addRow(label, items, null, holder, true);
     };
     if (!S.guest) {
         const fm = slot('For You — Movies'), fs = slot('For You — Series');
